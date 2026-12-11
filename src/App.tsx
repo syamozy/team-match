@@ -56,8 +56,8 @@ const PRESET_TOPICS = [
   '運動会の花形競技といえば？',
 ];
 
-// ① プレイヤーIDを localStorage に永続化（再入室・誤閉じ復帰対応）
-// ※ 1台のPCで複数人テストしたい時は URL に ?debug=2 などを付けると別IDになります
+// プレイヤーIDを localStorage に永続化（再入室・誤閉じ復帰対応）
+// ※ ?debug=2 などで別ユーザーテストも可能
 const getPlayerId = () => {
   const params = new URLSearchParams(window.location.search);
   const debugSuffix = params.get('debug');
@@ -138,12 +138,39 @@ function App() {
 
   // 1. Firebase Realtime Database の部屋データ監視
   useEffect(() => {
-    if (!roomId || !nickname) return;
+    if (!roomId || !nickname || isEditingName) return;
 
     const roomRef = ref(db, `rooms/${roomId}`);
     const unsubscribe = onValue(roomRef, (snapshot) => {
       const data = snapshot.val();
       if (data) {
+        const currentMembers = data.members || {};
+        const activeMemberIds = Object.keys(currentMembers);
+        const othersPresent = activeMemberIds.filter((id) => id !== myId);
+
+        // ★ 修正ポイント：
+        // 部屋データが残っていても「他に誰も在室していない」かつ「自分がhostIdでない」場合は、
+        // 過去の無人部屋の残骸なので、自分を新しいホストとして部屋を初期化する
+        if (othersPresent.length === 0 && data.hostId !== myId) {
+          set(roomRef, {
+            hostId: myId,
+            hostName: nickname,
+            topic: PRESET_TOPICS[0],
+            trendHint: '',
+            isSelectingTopic: true,
+            phase: 'answering',
+            attempt: 1,
+            roundId: 1,
+            members: {
+              [myId]: {
+                name: nickname,
+                joinedAt: Date.now(),
+              },
+            },
+          });
+          return;
+        }
+
         setRoomData({
           hostId: data.hostId || '',
           hostName: data.hostName || 'ホスト',
@@ -154,9 +181,10 @@ function App() {
           attempt: data.attempt || 1,
           roundId: data.roundId || 1,
           answers: data.answers || {},
-          members: data.members || {},
+          members: currentMembers,
         });
       } else {
+        // 部屋が全く存在しない場合は新規作成（自分がホスト）
         set(roomRef, {
           hostId: myId,
           hostName: nickname,
@@ -166,12 +194,18 @@ function App() {
           phase: 'answering',
           attempt: 1,
           roundId: 1,
+          members: {
+            [myId]: {
+              name: nickname,
+              joinedAt: Date.now(),
+            },
+          },
         });
       }
     });
 
     return () => unsubscribe();
-  }, [roomId, nickname, myId]);
+  }, [roomId, nickname, myId, isEditingName]);
 
   // 2. リアルタイム入退室（プレゼンス）管理
   useEffect(() => {
@@ -206,33 +240,27 @@ function App() {
   const isMyLocked = Boolean(answers[myId]);
   const answerCount = Object.keys(answers).length;
 
-  // ② ホスト離脱時の「5秒猶予付き自動引き継ぎ（ホストマイグレーション）」
+  // ホスト離脱時の「5秒猶予付き自動引き継ぎ（ホストマイグレーション）」
   useEffect(() => {
     if (!roomId || !nickname || isEditingName) return;
     if (!roomData.hostId || memberEntries.length === 0) return;
 
-    // 現在のホストが在室リストにいる場合は何もしない
     const isCurrentHostPresent = Boolean(members[roomData.hostId]);
     if (isCurrentHostPresent) {
       setIsMigratingHost(false);
       return;
     }
 
-    // 自分がホスト自身なら対象外
     if (roomData.hostId === myId) return;
 
-    // 在室メンバーの中で最も古く入室した人（先頭）を次期ホスト候補とする
     const [nextHostId, nextHostInfo] = memberEntries[0];
-
     setIsMigratingHost(true);
 
-    // 誤閉じや一瞬の通信切れを考慮して5秒待ってから引き継ぎ実行
     const timer = setTimeout(() => {
       if (nextHostId === myId) {
         const roomRef = ref(db, `rooms/${roomId}`);
         runTransaction(roomRef, (currentRoom) => {
           if (!currentRoom) return currentRoom;
-          // 5秒の間に元のホストが復帰していたらキャンセル
           if (currentRoom.members && currentRoom.members[currentRoom.hostId]) {
             return;
           }
@@ -261,10 +289,11 @@ function App() {
     window.history.replaceState({}, '', url.toString());
   };
 
+  // ★ 修正ポイント：新規部屋作成はランダム番号を入力欄にセットするだけにし、
+  // 「部屋に入る」ボタンでニックネーム確定と同時に部屋へ入るようにする
   const handleCreateRandomRoom = () => {
     const randomCode = Math.floor(1000 + Math.random() * 9000).toString();
     setRoomInput(randomCode);
-    joinRoom(randomCode);
   };
 
   const handleConfirmEntry = (e: React.FormEvent) => {
@@ -274,8 +303,9 @@ function App() {
 
     const prevRoomId = roomId;
     const nextRoomId = roomInput.trim();
+    if (!nextRoomId) return alert('部屋の合言葉を入力してください！');
 
-    if (prevRoomId && nextRoomId && prevRoomId !== nextRoomId) {
+    if (prevRoomId && prevRoomId !== nextRoomId) {
       remove(ref(db, `rooms/${prevRoomId}/members/${myId}`));
     }
 
@@ -284,7 +314,7 @@ function App() {
     setIsEditingName(false);
     setShowMemberList(false);
 
-    if (nextRoomId && nextRoomId !== prevRoomId) {
+    if (nextRoomId !== prevRoomId) {
       joinRoom(nextRoomId);
     } else if (roomId) {
       if (answers[myId]) {
@@ -298,12 +328,19 @@ function App() {
 
   const handleCopyInviteUrl = () => {
     const shareUrl = new URL(window.location.href);
-    shareUrl.searchParams.delete('debug'); // 招待URLにデバッグ用パラメータが含まれないよう除去
+    shareUrl.searchParams.delete('debug');
     navigator.clipboard.writeText(shareUrl.toString());
     alert(`招待URLをコピーしました！\n友達に送ると同じ部屋（${roomId}）に参加者として入れます。`);
   };
 
-  // ③ ホストからの任意委譲（参加者リストから他のメンバーへバトンタッチ）
+  // デバッグ用：別ブラウザIDで新しいタブを開くヘルパー
+  const handleOpenDebugGuestTab = () => {
+    const debugUrl = new URL(window.location.href);
+    debugUrl.searchParams.set('debug', String(Math.floor(10 + Math.random() * 90)));
+    window.open(debugUrl.toString(), '_blank');
+  };
+
+  // ホストからの任意委譲
   const handleTransferHost = (targetUid: string, targetName: string) => {
     if (!roomId || !isHost || targetUid === myId) return;
     if (window.confirm(`「${targetName}」さんにホスト（進行役）を渡しますか？`)) {
@@ -316,7 +353,7 @@ function App() {
     }
   };
 
-  // ④ 緊急用の手動引き継ぎ（ホストがブラウザを開いたまま離席した時など）
+  // 緊急用の手動引き継ぎ
   const handleTakeOverHost = () => {
     if (!roomId) return;
     if (window.confirm('この部屋のホスト（進行役）を引き継ぎますか？')) {
@@ -534,7 +571,7 @@ function App() {
           <h2 style={{ margin: '0 0 8px', fontSize: '22px' }}>全員一致ゲーム</h2>
           <p style={{ color: '#64748b', fontSize: '14px', margin: '0 0 20px' }}>
             {roomInput
-              ? `部屋「${roomInput}」に参加します`
+              ? `部屋「${roomInput}」に入室します`
               : '部屋を作るか、合言葉を入力して参加しよう'}
           </p>
 
@@ -593,7 +630,7 @@ function App() {
                   whiteSpace: 'nowrap',
                 }}
               >
-                新規部屋作成
+                ランダム番号
               </button>
             </div>
 
@@ -829,7 +866,7 @@ function App() {
           </div>
         </div>
 
-        {/* リアルタイム参加者リスト（ホストは他のメンバーへ任意委譲が可能） */}
+        {/* リアルタイム参加者リスト */}
         {showMemberList && (
           <div
             style={{
@@ -838,10 +875,36 @@ function App() {
               borderTop: '1px solid #e2e8f0',
             }}
           >
-            <div style={{ fontSize: '11px', color: '#64748b', marginBottom: '6px', fontWeight: 'bold' }}>
-              現在入室中のメンバー（{memberCount}人）
-              {isHost && memberCount > 1 && ' ※「👑 渡す」で進行役を交代できます'}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '6px',
+              }}
+            >
+              <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 'bold' }}>
+                現在入室中のメンバー（{memberCount}人）
+                {isHost && memberCount > 1 && ' ※「👑 渡す」で進行役を交代できます'}
+              </span>
+
+              <button
+                type="button"
+                onClick={handleOpenDebugGuestTab}
+                style={{
+                  background: 'none',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '6px',
+                  padding: '2px 8px',
+                  fontSize: '10px',
+                  color: '#64748b',
+                  cursor: 'pointer',
+                }}
+              >
+                + 別ユーザー(テスト用タブ)を開く
+              </button>
             </div>
+
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
               {memberEntries.map(([uid, info]) => {
                 const isMemberHost = uid === roomData.hostId;
@@ -875,7 +938,6 @@ function App() {
                       </span>
                     )}
 
-                    {/* ③ ホスト専用の任意委譲ボタン */}
                     {isHost && !isMe && (
                       <button
                         type="button"
@@ -1694,7 +1756,7 @@ function App() {
         )}
       </section>
 
-      {/* ④ 緊急用：ホストが画面を開いたまま離席した時の手動引き継ぎリンク */}
+      {/* 緊急用：ホストが画面を開いたまま離席した時の手動引き継ぎリンク */}
       {!isHost && (
         <div style={{ textAlign: 'right', marginTop: '12px' }}>
           <button
