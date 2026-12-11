@@ -57,8 +57,6 @@ const PRESET_TOPICS = [
   '運動会の花形競技といえば？',
 ];
 
-// プレイヤーIDを localStorage に永続化（再入室・誤閉じ復帰対応）
-// ※ ?debug=2 などで別ユーザーテストも可能
 const getPlayerId = () => {
   const params = new URLSearchParams(window.location.search);
   const debugSuffix = params.get('debug');
@@ -131,11 +129,13 @@ function App() {
 
   // AIお題生成用の状態
   const [geminiKey, setGeminiKey] = useState<string>(
-    () => localStorage.getItem('gemini_api_key') || ''
+    () => (localStorage.getItem('gemini_api_key') || '').trim()
   );
   const [isEditingApiKey, setIsEditingApiKey] = useState<boolean>(false);
   const [apiKeyInput, setApiKeyInput] = useState<string>(geminiKey);
   const [isGeneratingTopic, setIsGeneratingTopic] = useState<boolean>(false);
+  // ★ APIキー入力後にどちらのAIお題を引くか記憶する
+  const [pendingAiMode, setPendingAiMode] = useState<'ai' | 'vanguard-ai'>('ai');
 
   // 1. Firebase Realtime Database の部屋データ監視
   useEffect(() => {
@@ -149,9 +149,6 @@ function App() {
         const activeMemberIds = Object.keys(currentMembers);
         const othersPresent = activeMemberIds.filter((id) => id !== myId);
 
-        // ★ 修正ポイント：
-        // 部屋データが残っていても「他に誰も在室していない」かつ「自分がhostIdでない」場合は、
-        // 過去の無人部屋の残骸なので、自分を新しいホストとして部屋を初期化する
         if (othersPresent.length === 0 && data.hostId !== myId) {
           set(roomRef, {
             hostId: myId,
@@ -185,7 +182,6 @@ function App() {
           members: currentMembers,
         });
       } else {
-        // 部屋が全く存在しない場合は新規作成（自分がホスト）
         set(roomRef, {
           hostId: myId,
           hostName: nickname,
@@ -241,7 +237,7 @@ function App() {
   const isMyLocked = Boolean(answers[myId]);
   const answerCount = Object.keys(answers).length;
 
-  // ホスト離脱時の「5秒猶予付き自動引き継ぎ（ホストマイグレーション）」
+  // ホスト離脱時の「5秒猶予付き自動引き継ぎ」
   useEffect(() => {
     if (!roomId || !nickname || isEditingName) return;
     if (!roomData.hostId || memberEntries.length === 0) return;
@@ -290,8 +286,6 @@ function App() {
     window.history.replaceState({}, '', url.toString());
   };
 
-  // ★ 修正ポイント：新規部屋作成はランダム番号を入力欄にセットするだけにし、
-  // 「部屋に入る」ボタンでニックネーム確定と同時に部屋へ入るようにする
   const handleCreateRandomRoom = () => {
     const randomCode = Math.floor(1000 + Math.random() * 9000).toString();
     setRoomInput(randomCode);
@@ -334,14 +328,12 @@ function App() {
     alert(`招待URLをコピーしました！\n友達に送ると同じ部屋（${roomId}）に参加者として入れます。`);
   };
 
-  // デバッグ用：別ブラウザIDで新しいタブを開くヘルパー
   const handleOpenDebugGuestTab = () => {
     const debugUrl = new URL(window.location.href);
     debugUrl.searchParams.set('debug', String(Math.floor(10 + Math.random() * 90)));
     window.open(debugUrl.toString(), '_blank');
   };
 
-  // ホストからの任意委譲
   const handleTransferHost = (targetUid: string, targetName: string) => {
     if (!roomId || !isHost || targetUid === myId) return;
     if (window.confirm(`「${targetName}」さんにホスト（進行役）を渡しますか？`)) {
@@ -354,7 +346,6 @@ function App() {
     }
   };
 
-  // 緊急用の手動引き継ぎ
   const handleTakeOverHost = () => {
     if (!roomId) return;
     if (window.confirm('この部屋のホスト（進行役）を引き継ぎますか？')) {
@@ -400,9 +391,14 @@ function App() {
     setIsEditingApiKey(false);
   };
 
-  const handleRollAiTopic = async () => {
-    if (!isHost || isGeneratingTopic) return;
-    if (!geminiKey) {
+  // ★ 共通のAIお題生成ランナー（通常AI・ヴァンガードAIの両方を処理）
+  const executeAiTopicGeneration = async (
+    mode: 'ai' | 'vanguard-ai',
+    keyToUse: string
+  ) => {
+    const cleanedKey = keyToUse.trim();
+    if (!cleanedKey) {
+      setPendingAiMode(mode);
       setIsEditingApiKey(true);
       setIsEditingTopic(false);
       return;
@@ -411,55 +407,43 @@ function App() {
     setSelectingState(true);
     setIsGeneratingTopic(true);
     setIsEditingTopic(false);
+    setIsEditingApiKey(false);
+
     try {
       const currentExclude = draftTopic?.topic || roomData.topic;
-      const { topic: aiTopic, trendUsed } = await generateTrendTopic(
-        geminiKey,
+      const generator =
+        mode === 'vanguard-ai' ? generateVanguardTopic : generateTrendTopic;
+      const { topic: aiTopic, trendUsed } = await generator(
+        cleanedKey,
         currentExclude
       );
+
       setDraftTopic({
         topic: aiTopic,
         trendHint: trendUsed,
-        source: 'ai',
+        source: mode,
       });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'エラーが発生しました';
-      alert(`AIお題生成に失敗しました：\n${msg}\n\nAPIキーが正しいか確認してください。`);
+      alert(
+        `AIお題生成に失敗しました：\n${msg}\n\nAPIキーが正しいか確認して再入力してください。`
+      );
+      setPendingAiMode(mode);
+      setApiKeyInput(cleanedKey);
       setIsEditingApiKey(true);
     } finally {
       setIsGeneratingTopic(false);
     }
   };
 
-  const handleRollVanguardAiTopic = async () => {
+  const handleRollAiTopic = () => {
     if (!isHost || isGeneratingTopic) return;
-    if (!geminiKey) {
-      setIsEditingApiKey(true);
-      setIsEditingTopic(false);
-      return;
-    }
+    executeAiTopicGeneration('ai', geminiKey);
+  };
 
-    setSelectingState(true);
-    setIsGeneratingTopic(true);
-    setIsEditingTopic(false);
-    try {
-      const currentExclude = draftTopic?.topic || roomData.topic;
-      const { topic: aiTopic, trendUsed } = await generateVanguardTopic(
-        geminiKey,
-        currentExclude
-      );
-      setDraftTopic({
-        topic: aiTopic,
-        trendHint: trendUsed,
-        source: 'vanguard-ai',
-      });
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'エラーが発生しました';
-      alert(`AIお題生成に失敗しました：\n${msg}\n\nAPIキーが正しいか確認してください。`);
-      setIsEditingApiKey(true);
-    } finally {
-      setIsGeneratingTopic(false);
-    }
+  const handleRollVanguardAiTopic = () => {
+    if (!isHost || isGeneratingTopic) return;
+    executeAiTopicGeneration('vanguard-ai', geminiKey);
   };
 
   const handleCancelDraft = () => {
@@ -509,24 +493,18 @@ function App() {
     setIsEditingTopic(false);
   };
 
+  // ★ APIキー保存時：直前に押したボタン（通常AI or ヴァンガードAI）をそのまま実行する
   const handleSaveApiKey = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = apiKeyInput.trim();
+    if (!trimmed) {
+      alert('APIキーを入力してください');
+      return;
+    }
     localStorage.setItem('gemini_api_key', trimmed);
     setGeminiKey(trimmed);
     setIsEditingApiKey(false);
-    if (trimmed) {
-      setSelectingState(true);
-      setIsGeneratingTopic(true);
-      generateTrendTopic(trimmed, draftTopic?.topic || roomData.topic)
-        .then(({ topic: aiTopic, trendUsed }) => {
-          setDraftTopic({ topic: aiTopic, trendHint: trendUsed, source: 'ai' });
-        })
-        .catch((err) => {
-          alert(`生成エラー: ${err.message}`);
-        })
-        .finally(() => setIsGeneratingTopic(false));
-    }
+    executeAiTopicGeneration(pendingAiMode, trimmed);
   };
 
   const handleReveal = () => {
@@ -1175,27 +1153,28 @@ function App() {
                 </button>
               )}
 
-              {geminiKey && (
-                <button
-                  onClick={() => {
-                    setApiKeyInput(geminiKey);
-                    setIsEditingApiKey(!isEditingApiKey);
-                    setIsEditingTopic(false);
-                  }}
-                  title="Gemini APIキー設定"
-                  style={{
-                    padding: '0.5rem 0.625rem',
-                    fontSize: '0.75rem',
-                    backgroundColor: 'rgba(255,255,255,0.06)',
-                    color: '#94a3b8',
-                    border: '0.0625rem solid rgba(255,255,255,0.15)',
-                    borderRadius: '0.5rem',
-                    cursor: 'pointer',
-                  }}
-                >
-                  🔑
-                </button>
-              )}
+              {/* ★ APIキー未設定でもいつでも設定・修正できるよう常時表示 */}
+              <button
+                onClick={() => {
+                  setApiKeyInput(geminiKey);
+                  setIsEditingApiKey(!isEditingApiKey);
+                  setIsEditingTopic(false);
+                }}
+                title="Gemini APIキー設定"
+                style={{
+                  padding: '0.5rem 0.625rem',
+                  fontSize: '0.75rem',
+                  backgroundColor: geminiKey
+                    ? 'rgba(255,255,255,0.06)'
+                    : 'rgba(234, 179, 8, 0.2)',
+                  color: geminiKey ? '#94a3b8' : '#fde047',
+                  border: '0.0625rem solid rgba(255,255,255,0.15)',
+                  borderRadius: '0.5rem',
+                  cursor: 'pointer',
+                }}
+              >
+                🔑{!geminiKey && ' APIキー'}
+              </button>
             </div>
 
             {/* ホスト専用：お題候補プレビューカード */}
@@ -1206,7 +1185,10 @@ function App() {
                   margin: '1rem auto 0',
                   padding: '0.875rem 1rem',
                   backgroundColor: 'rgba(30, 41, 59, 0.95)',
-                  border: '0.125rem solid #8b5cf6',
+                  border:
+                    draftTopic.source === 'vanguard-ai'
+                      ? '0.125rem solid #f59e0b'
+                      : '0.125rem solid #8b5cf6',
                   borderRadius: '0.875rem',
                   boxShadow: '0 0.5rem 1.25rem rgba(0, 0, 0, 0.3)',
                 }}
@@ -1220,8 +1202,16 @@ function App() {
                     fontSize: '0.6875rem',
                   }}
                 >
-                  <span style={{ color: '#c4b5fd', fontWeight: 'bold' }}>
-                    👀 次のお題候補（確定すると全員の回答入力画面に切り替わります）
+                  <span
+                    style={{
+                      color:
+                        draftTopic.source === 'vanguard-ai' ? '#fcd34d' : '#c4b5fd',
+                      fontWeight: 'bold',
+                    }}
+                  >
+                    {draftTopic.source === 'vanguard-ai'
+                      ? '🃏 ヴァンガードお題候補（確定すると全員の回答入力画面に切り替わります）'
+                      : '👀 次のお題候補（確定すると全員の回答入力画面に切り替わります）'}
                   </span>
                   <button
                     onClick={handleCancelDraft}
@@ -1253,19 +1243,27 @@ function App() {
                   {draftTopic.topic}
                 </div>
 
-                <div style={{ fontSize: '0.6875rem', color: '#a78bfa', marginBottom: '0.75rem' }}>
+                <div
+                  style={{
+                    fontSize: '0.6875rem',
+                    color: draftTopic.source === 'vanguard-ai' ? '#fbbf24' : '#a78bfa',
+                    marginBottom: '0.75rem',
+                  }}
+                >
                   カテゴリ：{draftTopic.trendHint}
                 </div>
 
                 <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center', flexWrap: 'wrap' }}>
                   <button
-                    onClick={
-                      draftTopic.source === 'vanguard-ai'
-                        ? handleRollVanguardAiTopic
-                        : draftTopic.source === 'ai'
-                        ? handleRollAiTopic
-                        : handleRollPresetTopic
-                    }
+                    onClick={() => {
+                      if (draftTopic.source === 'vanguard-ai') {
+                        handleRollVanguardAiTopic();
+                      } else if (draftTopic.source === 'ai') {
+                        handleRollAiTopic();
+                      } else {
+                        handleRollPresetTopic();
+                      }
+                    }}
                     disabled={isGeneratingTopic}
                     style={{
                       padding: '0.5rem 0.875rem',
@@ -1278,7 +1276,11 @@ function App() {
                       cursor: isGeneratingTopic ? 'wait' : 'pointer',
                     }}
                   >
-                    {isGeneratingTopic ? '⏳ 引き直し中...' : '🔄 別の候補を引く'}
+                    {isGeneratingTopic
+                      ? '⏳ 引き直し中...'
+                      : draftTopic.source === 'vanguard-ai'
+                      ? '🔄 別のヴァンガード候補を引く'
+                      : '🔄 別の候補を引く'}
                   </button>
 
                   <button
@@ -1359,14 +1361,14 @@ function App() {
                 }}
               >
                 <div style={{ fontSize: '0.6875rem', color: '#cbd5e1', marginBottom: '0.375rem' }}>
-                  Google AI Studio の Gemini APIキーを入力（ブラウザにのみ保存されます）
+                  Google AI Studio の Gemini APIキーを入力（{pendingAiMode === 'vanguard-ai' ? 'ヴァンガードお題' : 'AIお題'}を引きます）
                 </div>
                 <div className="form-row" style={{ gap: '0.375rem' }}>
                   <input
                     type="password"
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder="AQ.Ab... / AIzaSy..."
+                    placeholder="AIzaSy..."
                     style={{
                       padding: '0.5rem 0.625rem',
                       borderRadius: '0.375rem',
@@ -1378,7 +1380,7 @@ function App() {
                     type="submit"
                     style={{
                       padding: '0.5rem 0.875rem',
-                      backgroundColor: '#7c3aed',
+                      backgroundColor: pendingAiMode === 'vanguard-ai' ? '#d97706' : '#7c3aed',
                       color: '#fff',
                       border: 'none',
                       borderRadius: '0.375rem',
