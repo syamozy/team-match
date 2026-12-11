@@ -553,30 +553,28 @@ function App() {
   // 1. ロビー画面
   if (showLobby) {
     return (
-      <div style={{ padding: '16px', maxWidth: '820px', margin: '0 auto' }}>
+      <div className="game-layout">
         <div
+          className="lobby-panel"
           style={{
-            padding: '32px 24px',
-            maxWidth: '420px',
-            margin: '32px auto 0',
             textAlign: 'center',
-            backgroundColor: 'rgba(255, 255, 255, 0.92)',
-            backdropFilter: 'blur(8px)',
-            borderRadius: '20px',
-            boxShadow: '0 10px 25px rgba(0,0,0,0.08)',
-            border: '1px solid #e2e8f0',
+            backgroundColor: 'rgba(255, 255, 255, 0)',
+            backdropFilter: 'blur(0.5rem)',
+            borderRadius: '1.25rem',
+            boxShadow: '0 0.625rem 1.5625rem rgba(0,0,0,0.08)',
+            border: '0.0625rem solid #e2e8f0',
           }}
         >
-          <div style={{ fontSize: '36px', marginBottom: '8px' }}>✍️</div>
-          <h2 style={{ margin: '0 0 8px', fontSize: '22px' }}>全員一致ゲーム</h2>
-          <p style={{ color: '#64748b', fontSize: '14px', margin: '0 0 20px' }}>
+          <div style={{ fontSize: '2.25rem', marginBottom: '0.5rem' }}>✍️</div>
+          <h2 style={{ color: '#35281f', margin: '0 0 0.5rem', fontSize: '1.375rem' }}>全員一致ゲーム</h2>
+          <p style={{ color: '#333333', fontSize: '0.875rem', margin: '0 0 1.25rem' }}>
             {roomInput
               ? `部屋「${roomInput}」に入室します`
               : '部屋を作るか、合言葉を入力して参加しよう'}
           </p>
 
           <form onSubmit={handleConfirmEntry} style={{ textAlign: 'left' }}>
-            <label style={{ fontSize: '13px', fontWeight: 'bold', color: '#334155' }}>
+            <label style={{ fontSize: '0.8125rem', fontWeight: 'bold', color: '#334155' }}>
               ニックネーム
             </label>
             <input
@@ -588,19 +586,20 @@ function App() {
               autoFocus
               style={{
                 width: '100%',
-                padding: '12px',
-                fontSize: '16px',
-                border: '2px solid #cbd5e1',
-                borderRadius: '10px',
-                marginTop: '4px',
-                marginBottom: '16px',
+                boxSizing: 'border-box',
+                padding: '0.75rem',
+                fontSize: '1rem',
+                border: '0.125rem solid #cbd5e1',
+                borderRadius: '0.625rem',
+                marginTop: '0.25rem',
+                marginBottom: '1rem',
               }}
             />
 
-            <label style={{ fontSize: '13px', fontWeight: 'bold', color: '#334155' }}>
+            <label style={{ fontSize: '0.8125rem', fontWeight: 'bold', color: '#334155' }}>
               部屋の合言葉
             </label>
-            <div style={{ display: 'flex', gap: '8px', marginTop: '4px', marginBottom: '20px' }}>
+            <div className="form-row" style={{ gap: '0.5rem', marginTop: '0.25rem', marginBottom: '1.25rem' }}>
               <input
                 type="text"
                 value={roomInput}
@@ -608,26 +607,24 @@ function App() {
                 placeholder="例：1234"
                 maxLength={16}
                 style={{
-                  flex: 1,
-                  padding: '12px',
-                  fontSize: '16px',
-                  border: '2px solid #cbd5e1',
-                  borderRadius: '10px',
+                  padding: '0.75rem',
+                  fontSize: '1rem',
+                  border: '0.125rem solid #cbd5e1',
+                  borderRadius: '0.625rem',
                 }}
               />
               <button
                 type="button"
                 onClick={handleCreateRandomRoom}
                 style={{
-                  padding: '0 12px',
-                  fontSize: '12px',
+                  padding: '0.625rem 0.75rem',
+                  fontSize: '0.75rem',
                   fontWeight: 'bold',
                   backgroundColor: '#f1f5f9',
                   color: '#334155',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '10px',
+                  border: '0.0625rem solid #cbd5e1',
+                  borderRadius: '0.625rem',
                   cursor: 'pointer',
-                  whiteSpace: 'nowrap',
                 }}
               >
                 ランダム番号
@@ -638,14 +635,14 @@ function App() {
               type="submit"
               style={{
                 width: '100%',
-                padding: '14px',
-                fontSize: '16px',
+                padding: '0.875rem',
+                fontSize: '1rem',
                 backgroundColor: '#2563eb',
                 color: '#fff',
                 border: 'none',
-                borderRadius: '12px',
+                borderRadius: '0.75rem',
                 fontWeight: 'bold',
-                boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)',
+                boxShadow: '0 0.25rem 0.75rem rgba(37, 99, 235, 0.3)',
                 cursor: 'pointer',
               }}
             >
@@ -659,7 +656,7 @@ function App() {
 
   // 2. ゲーム本編
   return (
-    <div style={{ padding: '16px', maxWidth: '820px', margin: '0 auto' }}>
+    <div className="game-layout">
       {/* 禍々しい虹色アニメーション定義 */}
       <style>{`
         @keyframes ominousRainbowFlow {
@@ -678,13 +675,13 @@ function App() {
         }
         @keyframes ominousPulseShadow {
           0%, 100% {
-            box-shadow: 0 0 22px rgba(220, 38, 38, 0.65), inset 0 0 18px rgba(88, 28, 135, 0.65);
+            box-shadow: 0 0 1.375rem rgba(220, 38, 38, 0.65), inset 0 0 1.125rem rgba(88, 28, 135, 0.65);
           }
           33% {
-            box-shadow: 0 0 28px rgba(124, 58, 237, 0.8), inset 0 0 22px rgba(16, 185, 129, 0.55);
+            box-shadow: 0 0 1.75rem rgba(124, 58, 237, 0.8), inset 0 0 1.375rem rgba(16, 185, 129, 0.55);
           }
           66% {
-            box-shadow: 0 0 26px rgba(234, 179, 8, 0.75), inset 0 0 20px rgba(190, 24, 93, 0.65);
+            box-shadow: 0 0 1.625rem rgba(234, 179, 8, 0.75), inset 0 0 1.25rem rgba(190, 24, 93, 0.65);
           }
         }
         .ominous-rainbow-bg {
@@ -722,14 +719,14 @@ function App() {
         <div
           style={{
             backgroundColor: '#fef3c7',
-            border: '1px solid #f59e0b',
+            border: '0.0625rem solid #f59e0b',
             color: '#92400e',
-            padding: '8px 14px',
-            borderRadius: '10px',
-            fontSize: '12px',
+            padding: '0.5rem 0.875rem',
+            borderRadius: '0.625rem',
+            fontSize: '0.75rem',
             fontWeight: 'bold',
             textAlign: 'center',
-            marginBottom: '12px',
+            marginBottom: '0.75rem',
           }}
         >
           ⏳ ホストの接続が切れました。5秒以内に戻らない場合、自動で次のホストへ引き継がれます...
@@ -741,13 +738,13 @@ function App() {
         style={{
           position: 'relative',
           backgroundColor: 'rgba(255, 255, 255, 0.9)',
-          backdropFilter: 'blur(6px)',
-          padding: '10px 16px',
-          borderRadius: '12px',
-          marginBottom: '16px',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
-          border: '1px solid #e2e8f0',
-          fontSize: '13px',
+          backdropFilter: 'blur(0.375rem)',
+          padding: '0.625rem 1rem',
+          borderRadius: '0.75rem',
+          marginBottom: '1rem',
+          boxShadow: '0 0.125rem 0.5rem rgba(0,0,0,0.04)',
+          border: '0.0625rem solid #e2e8f0',
+          fontSize: '0.8125rem',
         }}
       >
         <div
@@ -756,20 +753,20 @@ function App() {
             justifyContent: 'space-between',
             alignItems: 'center',
             flexWrap: 'wrap',
-            gap: '8px',
+            gap: '0.5rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
             {isHost ? (
               <span
                 style={{
                   backgroundColor: '#fef3c7',
                   color: '#b45309',
-                  border: '1px solid #f59e0b',
-                  padding: '2px 8px',
-                  borderRadius: '6px',
+                  border: '0.0625rem solid #f59e0b',
+                  padding: '0.125rem 0.5rem',
+                  borderRadius: '0.375rem',
                   fontWeight: 'bold',
-                  fontSize: '12px',
+                  fontSize: '0.75rem',
                 }}
               >
                 👑 ホスト
@@ -779,11 +776,11 @@ function App() {
                 style={{
                   backgroundColor: '#f1f5f9',
                   color: '#475569',
-                  border: '1px solid #cbd5e1',
-                  padding: '2px 8px',
-                  borderRadius: '6px',
+                  border: '0.0625rem solid #cbd5e1',
+                  padding: '0.125rem 0.5rem',
+                  borderRadius: '0.375rem',
                   fontWeight: 'bold',
-                  fontSize: '12px',
+                  fontSize: '0.75rem',
                 }}
               >
                 🙋 参加者
@@ -798,8 +795,8 @@ function App() {
               style={{
                 backgroundColor: '#eff6ff',
                 color: '#1d4ed8',
-                padding: '2px 8px',
-                borderRadius: '6px',
+                padding: '0.125rem 0.5rem',
+                borderRadius: '0.375rem',
                 fontWeight: 'bold',
               }}
             >
@@ -812,33 +809,33 @@ function App() {
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '4px',
+                gap: '0.25rem',
                 backgroundColor: showMemberList ? '#dcfce7' : '#f0fdf4',
                 color: '#15803d',
-                border: '1px solid #86efac',
-                padding: '3px 10px',
-                borderRadius: '999px',
+                border: '0.0625rem solid #86efac',
+                padding: '0.1875rem 0.625rem',
+                borderRadius: '62.4375rem',
                 fontWeight: 'bold',
-                fontSize: '12px',
+                fontSize: '0.75rem',
                 cursor: 'pointer',
               }}
             >
               <span>👥 {memberCount}人参加中</span>
-              <span style={{ fontSize: '10px' }}>{showMemberList ? '▲' : '▼'}</span>
+              <span style={{ fontSize: '0.625rem' }}>{showMemberList ? '▲' : '▼'}</span>
             </button>
           </div>
 
-          <div style={{ display: 'flex', gap: '6px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
             <button
               onClick={handleCopyInviteUrl}
               style={{
-                padding: '5px 10px',
-                fontSize: '12px',
+                padding: '0.3125rem 0.625rem',
+                fontSize: '0.75rem',
                 fontWeight: 'bold',
                 color: '#2563eb',
                 backgroundColor: '#eff6ff',
-                border: '1px solid #bfdbfe',
-                borderRadius: '8px',
+                border: '0.0625rem solid #bfdbfe',
+                borderRadius: '0.5rem',
                 cursor: 'pointer',
               }}
             >
@@ -851,13 +848,13 @@ function App() {
                 setIsEditingName(true);
               }}
               style={{
-                padding: '5px 10px',
-                fontSize: '12px',
+                padding: '0.3125rem 0.625rem',
+                fontSize: '0.75rem',
                 fontWeight: 'bold',
                 color: '#475569',
                 backgroundColor: '#f8fafc',
-                border: '1px solid #cbd5e1',
-                borderRadius: '8px',
+                border: '0.0625rem solid #cbd5e1',
+                borderRadius: '0.5rem',
                 cursor: 'pointer',
               }}
             >
@@ -870,9 +867,9 @@ function App() {
         {showMemberList && (
           <div
             style={{
-              marginTop: '10px',
-              paddingTop: '10px',
-              borderTop: '1px solid #e2e8f0',
+              marginTop: '0.625rem',
+              paddingTop: '0.625rem',
+              borderTop: '0.0625rem solid #e2e8f0',
             }}
           >
             <div
@@ -880,10 +877,10 @@ function App() {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                marginBottom: '6px',
+                marginBottom: '0.375rem',
               }}
             >
-              <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 'bold' }}>
+              <span style={{ fontSize: '0.6875rem', color: '#64748b', fontWeight: 'bold' }}>
                 現在入室中のメンバー（{memberCount}人）
                 {isHost && memberCount > 1 && ' ※「👑 渡す」で進行役を交代できます'}
               </span>
@@ -893,10 +890,10 @@ function App() {
                 onClick={handleOpenDebugGuestTab}
                 style={{
                   background: 'none',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '6px',
-                  padding: '2px 8px',
-                  fontSize: '10px',
+                  border: '0.0625rem solid #cbd5e1',
+                  borderRadius: '0.375rem',
+                  padding: '0.125rem 0.5rem',
+                  fontSize: '0.625rem',
                   color: '#64748b',
                   cursor: 'pointer',
                 }}
@@ -905,7 +902,7 @@ function App() {
               </button>
             </div>
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
               {memberEntries.map(([uid, info]) => {
                 const isMemberHost = uid === roomData.hostId;
                 const isMe = uid === myId;
@@ -917,23 +914,23 @@ function App() {
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '5px',
-                      padding: '4px 10px',
-                      borderRadius: '8px',
-                      fontSize: '12px',
+                      gap: '0.3125rem',
+                      padding: '0.25rem 0.625rem',
+                      borderRadius: '0.5rem',
+                      fontSize: '0.75rem',
                       fontWeight: 'bold',
                       backgroundColor: isMemberHost ? '#fef3c7' : '#f8fafc',
                       color: isMemberHost ? '#92400e' : '#334155',
-                      border: isMe ? '1.5px solid #3b82f6' : '1px solid #cbd5e1',
+                      border: isMe ? '0.09375rem solid #3b82f6' : '0.0625rem solid #cbd5e1',
                     }}
                   >
                     {isMemberHost && <span>👑</span>}
                     <span>{info.name}</span>
                     {isMe && (
-                      <span style={{ fontSize: '10px', color: '#2563eb' }}>（あなた）</span>
+                      <span style={{ fontSize: '0.625rem', color: '#2563eb' }}>（あなた）</span>
                     )}
                     {hasAnswered && (
-                      <span title="回答ロック済み" style={{ fontSize: '11px' }}>
+                      <span title="回答ロック済み" style={{ fontSize: '0.6875rem' }}>
                         🔒
                       </span>
                     )}
@@ -943,14 +940,14 @@ function App() {
                         type="button"
                         onClick={() => handleTransferHost(uid, info.name)}
                         style={{
-                          marginLeft: '4px',
-                          padding: '2px 6px',
-                          fontSize: '10px',
+                          marginLeft: '0.25rem',
+                          padding: '0.125rem 0.375rem',
+                          fontSize: '0.625rem',
                           fontWeight: 'bold',
                           backgroundColor: '#fffbeb',
                           color: '#b45309',
-                          border: '1px solid #f59e0b',
-                          borderRadius: '5px',
+                          border: '0.0625rem solid #f59e0b',
+                          borderRadius: '0.3125rem',
                           cursor: 'pointer',
                         }}
                       >
@@ -970,11 +967,11 @@ function App() {
         style={{
           background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
           color: '#fff',
-          padding: '20px 16px',
-          borderRadius: '18px',
+          padding: '1.25rem 1rem',
+          borderRadius: '1.125rem',
           textAlign: 'center',
-          marginBottom: '22px',
-          boxShadow: '0 10px 25px rgba(15, 23, 42, 0.15)',
+          marginBottom: '1.375rem',
+          boxShadow: '0 0.625rem 1.5625rem rgba(15, 23, 42, 0.15)',
         }}
       >
         <span
@@ -982,17 +979,16 @@ function App() {
             display: 'inline-block',
             backgroundColor: 'rgba(255, 255, 255, 0.12)',
             color: '#93c5fd',
-            padding: '3px 12px',
-            borderRadius: '999px',
-            fontSize: '12px',
+            padding: '0.1875rem 0.75rem',
+            borderRadius: '62.4375rem',
+            fontSize: '0.75rem',
             fontWeight: 'bold',
-            marginBottom: '8px',
+            marginBottom: '0.5rem',
           }}
         >
           第 {roomData.attempt} 回目の挑戦
         </span>
 
-        {/* 固定高さコンテナ */}
         <div
           style={{
             minHeight: '3.2em',
@@ -1000,13 +996,13 @@ function App() {
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            margin: '4px 0 8px',
+            margin: '0.25rem 0 0.5rem',
           }}
         >
           <h1
             style={{
               margin: 0,
-              fontSize: 'clamp(18px, 4.2vw, 24px)',
+              fontSize: 'clamp(1.125rem, 0.875rem + 1.3vw, 1.5rem)',
               lineHeight: 1.4,
               color: isInitialSelectingForGuest ? '#94a3b8' : '#ffffff',
             }}
@@ -1015,16 +1011,16 @@ function App() {
           </h1>
         </div>
 
-        <div style={{ minHeight: '24px', marginBottom: '8px' }}>
+        <div style={{ minHeight: '1.5rem', marginBottom: '0.5rem' }}>
           {!isInitialSelectingForGuest && roomData.trendHint && (
             <span
               style={{
-                fontSize: '11px',
+                fontSize: '0.6875rem',
                 backgroundColor: 'rgba(168, 85, 247, 0.25)',
                 color: '#e9d5ff',
-                border: '1px solid rgba(192, 132, 252, 0.4)',
-                padding: '2px 10px',
-                borderRadius: '999px',
+                border: '0.0625rem solid rgba(192, 132, 252, 0.4)',
+                padding: '0.125rem 0.625rem',
+                borderRadius: '62.4375rem',
               }}
             >
               🔥 {roomData.trendHint}
@@ -1037,10 +1033,10 @@ function App() {
             {isSelecting && !draftTopic && (
               <div
                 style={{
-                  fontSize: '12px',
+                  fontSize: '0.75rem',
                   color: '#fde047',
                   fontWeight: 'bold',
-                  marginBottom: '10px',
+                  marginBottom: '0.625rem',
                 }}
               >
                 {isResultPhase
@@ -1049,17 +1045,17 @@ function App() {
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center', flexWrap: 'wrap' }}>
               <button
                 onClick={handleRollPresetTopic}
                 style={{
-                  padding: '8px 12px',
-                  fontSize: '12px',
+                  padding: '0.5rem 0.75rem',
+                  fontSize: '0.75rem',
                   fontWeight: 'bold',
                   backgroundColor: 'rgba(255,255,255,0.1)',
                   color: '#e2e8f0',
-                  border: '1px solid rgba(255,255,255,0.2)',
-                  borderRadius: '8px',
+                  border: '0.0625rem solid rgba(255,255,255,0.2)',
+                  borderRadius: '0.5rem',
                   cursor: 'pointer',
                 }}
               >
@@ -1070,15 +1066,15 @@ function App() {
                 onClick={handleRollAiTopic}
                 disabled={isGeneratingTopic}
                 style={{
-                  padding: '8px 14px',
-                  fontSize: '12px',
+                  padding: '0.5rem 0.875rem',
+                  fontSize: '0.75rem',
                   fontWeight: 'bold',
                   background: 'linear-gradient(135deg, #7c3aed 0%, #2563eb 100%)',
                   color: '#fff',
                   border: 'none',
-                  borderRadius: '8px',
+                  borderRadius: '0.5rem',
                   cursor: isGeneratingTopic ? 'wait' : 'pointer',
-                  boxShadow: '0 2px 8px rgba(124, 58, 237, 0.4)',
+                  boxShadow: '0 0.125rem 0.5rem rgba(124, 58, 237, 0.4)',
                 }}
               >
                 {isGeneratingTopic ? '⏳ 候補を生成中...' : '✨ AIお題候補を引く'}
@@ -1095,13 +1091,13 @@ function App() {
                   }
                 }}
                 style={{
-                  padding: '8px 12px',
-                  fontSize: '12px',
+                  padding: '0.5rem 0.75rem',
+                  fontSize: '0.75rem',
                   fontWeight: 'bold',
                   backgroundColor: 'rgba(255,255,255,0.1)',
                   color: '#e2e8f0',
-                  border: '1px solid rgba(255,255,255,0.2)',
-                  borderRadius: '8px',
+                  border: '0.0625rem solid rgba(255,255,255,0.2)',
+                  borderRadius: '0.5rem',
                   cursor: 'pointer',
                 }}
               >
@@ -1112,13 +1108,13 @@ function App() {
                 <button
                   onClick={handleReplaySameTopic}
                   style={{
-                    padding: '8px 12px',
-                    fontSize: '12px',
+                    padding: '0.5rem 0.75rem',
+                    fontSize: '0.75rem',
                     fontWeight: 'bold',
                     backgroundColor: '#0284c7',
                     color: '#fff',
                     border: 'none',
-                    borderRadius: '8px',
+                    borderRadius: '0.5rem',
                     cursor: 'pointer',
                   }}
                 >
@@ -1135,12 +1131,12 @@ function App() {
                   }}
                   title="Gemini APIキー設定"
                   style={{
-                    padding: '8px 10px',
-                    fontSize: '12px',
+                    padding: '0.5rem 0.625rem',
+                    fontSize: '0.75rem',
                     backgroundColor: 'rgba(255,255,255,0.06)',
                     color: '#94a3b8',
-                    border: '1px solid rgba(255,255,255,0.15)',
-                    borderRadius: '8px',
+                    border: '0.0625rem solid rgba(255,255,255,0.15)',
+                    borderRadius: '0.5rem',
                     cursor: 'pointer',
                   }}
                 >
@@ -1153,13 +1149,13 @@ function App() {
             {draftTopic && (
               <div
                 style={{
-                  maxWidth: '520px',
-                  margin: '16px auto 0',
-                  padding: '14px 16px',
+                  maxWidth: '32.5rem',
+                  margin: '1rem auto 0',
+                  padding: '0.875rem 1rem',
                   backgroundColor: 'rgba(30, 41, 59, 0.95)',
-                  border: '2px solid #8b5cf6',
-                  borderRadius: '14px',
-                  boxShadow: '0 8px 20px rgba(0, 0, 0, 0.3)',
+                  border: '0.125rem solid #8b5cf6',
+                  borderRadius: '0.875rem',
+                  boxShadow: '0 0.5rem 1.25rem rgba(0, 0, 0, 0.3)',
                 }}
               >
                 <div
@@ -1167,8 +1163,8 @@ function App() {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
-                    marginBottom: '6px',
-                    fontSize: '11px',
+                    marginBottom: '0.375rem',
+                    fontSize: '0.6875rem',
                   }}
                 >
                   <span style={{ color: '#c4b5fd', fontWeight: 'bold' }}>
@@ -1181,7 +1177,7 @@ function App() {
                       border: 'none',
                       color: '#94a3b8',
                       cursor: 'pointer',
-                      fontSize: '12px',
+                      fontSize: '0.75rem',
                     }}
                   >
                     ✕
@@ -1194,34 +1190,34 @@ function App() {
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    fontSize: '17px',
+                    fontSize: '1.0625rem',
                     fontWeight: 'bold',
                     color: '#fff',
-                    padding: '6px 4px',
+                    padding: '0.375rem 0.25rem',
                     lineHeight: 1.4,
                   }}
                 >
                   {draftTopic.topic}
                 </div>
 
-                <div style={{ fontSize: '11px', color: '#a78bfa', marginBottom: '12px' }}>
+                <div style={{ fontSize: '0.6875rem', color: '#a78bfa', marginBottom: '0.75rem' }}>
                   カテゴリ：{draftTopic.trendHint}
                 </div>
 
-                <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center', flexWrap: 'wrap' }}>
                   <button
                     onClick={
                       draftTopic.source === 'ai' ? handleRollAiTopic : handleRollPresetTopic
                     }
                     disabled={isGeneratingTopic}
                     style={{
-                      padding: '8px 14px',
-                      fontSize: '12px',
+                      padding: '0.5rem 0.875rem',
+                      fontSize: '0.75rem',
                       fontWeight: 'bold',
                       backgroundColor: '#334155',
                       color: '#e2e8f0',
-                      border: '1px solid #475569',
-                      borderRadius: '8px',
+                      border: '0.0625rem solid #475569',
+                      borderRadius: '0.5rem',
                       cursor: isGeneratingTopic ? 'wait' : 'pointer',
                     }}
                   >
@@ -1232,14 +1228,14 @@ function App() {
                     onClick={handleConfirmDraftTopic}
                     disabled={isGeneratingTopic}
                     style={{
-                      padding: '8px 18px',
-                      fontSize: '13px',
+                      padding: '0.5rem 1.125rem',
+                      fontSize: '0.8125rem',
                       fontWeight: 'bold',
                       backgroundColor: '#16a34a',
                       color: '#fff',
                       border: 'none',
-                      borderRadius: '8px',
-                      boxShadow: '0 2px 8px rgba(22, 163, 74, 0.4)',
+                      borderRadius: '0.5rem',
+                      boxShadow: '0 0.125rem 0.5rem rgba(22, 163, 74, 0.4)',
                       cursor: 'pointer',
                     }}
                   >
@@ -1253,12 +1249,12 @@ function App() {
             {isEditingTopic && (
               <form
                 onSubmit={handleSetCustomTopic}
+                className="form-row"
                 style={{
-                  display: 'flex',
-                  gap: '8px',
+                  gap: '0.5rem',
                   justifyContent: 'center',
-                  maxWidth: '460px',
-                  margin: '14px auto 0',
+                  maxWidth: '28.75rem',
+                  margin: '0.875rem auto 0',
                 }}
               >
                 <input
@@ -1267,23 +1263,22 @@ function App() {
                   onChange={(e) => setCustomTopicInput(e.target.value)}
                   placeholder="新しいお題を入力..."
                   style={{
-                    flex: 1,
-                    padding: '9px 12px',
-                    borderRadius: '8px',
+                    padding: '0.5625rem 0.75rem',
+                    borderRadius: '0.5rem',
                     border: 'none',
-                    fontSize: '14px',
+                    fontSize: '0.875rem',
                   }}
                 />
                 <button
                   type="submit"
                   style={{
-                    padding: '9px 16px',
+                    padding: '0.5625rem 1rem',
                     backgroundColor: '#3b82f6',
                     color: '#fff',
                     border: 'none',
-                    borderRadius: '8px',
+                    borderRadius: '0.5rem',
                     fontWeight: 'bold',
-                    fontSize: '13px',
+                    fontSize: '0.8125rem',
                     cursor: 'pointer',
                   }}
                 >
@@ -1297,42 +1292,41 @@ function App() {
               <form
                 onSubmit={handleSaveApiKey}
                 style={{
-                  maxWidth: '460px',
-                  margin: '14px auto 0',
-                  padding: '12px',
+                  maxWidth: '28.75rem',
+                  margin: '0.875rem auto 0',
+                  padding: '0.75rem',
                   backgroundColor: 'rgba(15, 23, 42, 0.8)',
-                  borderRadius: '10px',
-                  border: '1px solid #334155',
+                  borderRadius: '0.625rem',
+                  border: '0.0625rem solid #334155',
                   textAlign: 'left',
                 }}
               >
-                <div style={{ fontSize: '11px', color: '#cbd5e1', marginBottom: '6px' }}>
+                <div style={{ fontSize: '0.6875rem', color: '#cbd5e1', marginBottom: '0.375rem' }}>
                   Google AI Studio の Gemini APIキーを入力（ブラウザにのみ保存されます）
                 </div>
-                <div style={{ display: 'flex', gap: '6px' }}>
+                <div className="form-row" style={{ gap: '0.375rem' }}>
                   <input
                     type="password"
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
                     placeholder="AQ.Ab... / AIzaSy..."
                     style={{
-                      flex: 1,
-                      padding: '8px 10px',
-                      borderRadius: '6px',
+                      padding: '0.5rem 0.625rem',
+                      borderRadius: '0.375rem',
                       border: 'none',
-                      fontSize: '13px',
+                      fontSize: '0.8125rem',
                     }}
                   />
                   <button
                     type="submit"
                     style={{
-                      padding: '8px 14px',
+                      padding: '0.5rem 0.875rem',
                       backgroundColor: '#7c3aed',
                       color: '#fff',
                       border: 'none',
-                      borderRadius: '6px',
+                      borderRadius: '0.375rem',
                       fontWeight: 'bold',
-                      fontSize: '12px',
+                      fontSize: '0.75rem',
                       cursor: 'pointer',
                     }}
                   >
@@ -1343,7 +1337,7 @@ function App() {
             )}
           </>
         ) : (
-          <div style={{ fontSize: '12px', color: '#94a3b8' }}>
+          <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
             {isResultPhase
               ? `👑 ホスト（${roomData.hostName}）が次のお題を抽選中...`
               : isInitialSelectingForGuest
@@ -1355,20 +1349,20 @@ function App() {
 
       {/* フェーズ1：回答入力エリア */}
       {roomData.phase === 'answering' && (
-        <section style={{ marginBottom: '28px' }}>
+        <section style={{ marginBottom: '1.75rem' }}>
           {isInitialSelectingForGuest ? (
             <div
               style={{
                 width: '100%',
-                maxWidth: '640px',
+                maxWidth: '40rem',
                 margin: '0 auto',
-                padding: '48px 20px',
+                padding: '3rem 1.25rem',
                 textAlign: 'center',
                 backgroundColor: 'rgba(255, 255, 255, 0.85)',
-                borderRadius: '18px',
-                border: '2px dashed #cbd5e1',
+                borderRadius: '1.125rem',
+                border: '0.125rem dashed #cbd5e1',
                 color: '#64748b',
-                fontSize: '14px',
+                fontSize: '0.875rem',
                 fontWeight: 'bold',
               }}
             >
@@ -1390,22 +1384,22 @@ function App() {
         <section
           style={{
             background: 'linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%)',
-            border: '3px solid #ef4444',
-            borderRadius: '18px',
-            padding: '24px 20px',
+            border: '0.1875rem solid #ef4444',
+            borderRadius: '1.125rem',
+            padding: '1.5rem 1.25rem',
             textAlign: 'center',
-            marginBottom: '24px',
-            boxShadow: '0 10px 25px rgba(239, 68, 68, 0.22)',
+            marginBottom: '1.5rem',
+            boxShadow: '0 0.625rem 1.5625rem rgba(239, 68, 68, 0.22)',
           }}
         >
-          <div style={{ fontSize: '42px', lineHeight: 1 }}>⭕🎉</div>
-          <h2 style={{ color: '#991b1b', margin: '8px 0 6px', fontSize: '24px' }}>
+          <div style={{ fontSize: '2.625rem', lineHeight: 1 }}>⭕🎉</div>
+          <h2 style={{ color: '#991b1b', margin: '0.5rem 0 0.375rem', fontSize: '1.5rem' }}>
             正解！全員一致おめでとう！！
           </h2>
-          <p style={{ color: '#b91c1c', fontWeight: 'bold', margin: '0 0 12px', fontSize: '15px' }}>
+          <p style={{ color: '#b91c1c', fontWeight: 'bold', margin: '0 0 0.75rem', fontSize: '0.9375rem' }}>
             「{roomData.topic}」を {roomData.attempt} 回目の挑戦でクリア！
           </p>
-          <div style={{ fontSize: '13px', color: '#7f1d1d', fontWeight: 'bold' }}>
+          <div style={{ fontSize: '0.8125rem', color: '#7f1d1d', fontWeight: 'bold' }}>
             {isHost
               ? '👆 上のお題ボードから次のお題を抽選して「出題する」を押してください'
               : `👑 ホスト（${roomData.hostName}）が次のお題を抽選しています...`}
@@ -1418,22 +1412,22 @@ function App() {
         <section
           style={{
             background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
-            border: '3px solid #3b82f6',
-            borderRadius: '18px',
-            padding: '24px 20px',
+            border: '0.1875rem solid #3b82f6',
+            borderRadius: '1.125rem',
+            padding: '1.5rem 1.25rem',
             textAlign: 'center',
-            marginBottom: '24px',
-            boxShadow: '0 10px 25px rgba(59, 130, 246, 0.22)',
+            marginBottom: '1.5rem',
+            boxShadow: '0 0.625rem 1.5625rem rgba(59, 130, 246, 0.22)',
           }}
         >
-          <div style={{ fontSize: '42px', lineHeight: 1 }}>❌💦</div>
-          <h2 style={{ color: '#1e40af', margin: '8px 0 6px', fontSize: '24px' }}>
+          <div style={{ fontSize: '2.625rem', lineHeight: 1 }}>❌💦</div>
+          <h2 style={{ color: '#1e40af', margin: '0.5rem 0 0.375rem', fontSize: '1.5rem' }}>
             不正解！全員一致ならず…
           </h2>
-          <p style={{ color: '#1d4ed8', fontWeight: 'bold', margin: '0 0 12px', fontSize: '15px' }}>
+          <p style={{ color: '#1d4ed8', fontWeight: 'bold', margin: '0 0 0.75rem', fontSize: '0.9375rem' }}>
             次は第 {roomData.attempt + 1} 回目の挑戦！
           </p>
-          <div style={{ fontSize: '13px', color: '#1e3a8a', fontWeight: 'bold' }}>
+          <div style={{ fontSize: '0.8125rem', color: '#1e3a8a', fontWeight: 'bold' }}>
             {isHost
               ? '👆 上のお題ボードから次のお題を抽選して「出題する」を押してください'
               : `👑 ホスト（${roomData.hostName}）が次のお題を抽選しています...`}
@@ -1446,34 +1440,34 @@ function App() {
         <section
           className="ominous-rainbow-bg"
           style={{
-            border: '3px solid #f43f5e',
-            borderRadius: '18px',
-            padding: '28px 20px',
+            border: '0.1875rem solid #f43f5e',
+            borderRadius: '1.125rem',
+            padding: '1.75rem 1.25rem',
             textAlign: 'center',
-            marginBottom: '24px',
+            marginBottom: '1.5rem',
             color: '#ffffff',
           }}
         >
-          <div style={{ fontSize: '44px', lineHeight: 1, textShadow: '0 0 12px #000' }}>
+          <div style={{ fontSize: '2.75rem', lineHeight: 1, textShadow: '0 0 0.75rem #000' }}>
             🌈👁️🃏
           </div>
           <h2
             style={{
               color: '#fef08a',
-              margin: '12px 0 10px',
-              fontSize: 'clamp(20px, 4.8vw, 27px)',
+              margin: '0.75rem 0 0.625rem',
+              fontSize: 'clamp(1.25rem, 0.9375rem + 1.6vw, 1.6875rem)',
               lineHeight: 1.4,
-              textShadow: '0 2px 10px rgba(0,0,0,0.95), 0 0 20px rgba(239,68,68,0.9)',
+              textShadow: '0 0.125rem 0.625rem rgba(0,0,0,0.95), 0 0 1.25rem rgba(239,68,68,0.9)',
             }}
           >
             おめでとう！新春ヴァンガ祭はこれでトリオに出るよ！
           </h2>
           <div
             style={{
-              fontSize: '13px',
+              fontSize: '0.8125rem',
               color: '#f8fafc',
               fontWeight: 'bold',
-              textShadow: '0 1px 6px rgba(0,0,0,0.9)',
+              textShadow: '0 0.0625rem 0.375rem rgba(0,0,0,0.9)',
             }}
           >
             {isHost
@@ -1495,18 +1489,18 @@ function App() {
               : roomData.phase === 'trio'
               ? undefined
               : 'rgba(255, 255, 255, 0.85)',
-          backdropFilter: 'blur(8px)',
-          borderRadius: '18px',
-          padding: '18px',
+          backdropFilter: 'blur(0.5rem)',
+          borderRadius: '1.125rem',
+          padding: '1.125rem',
           border:
             roomData.phase === 'cleared'
-              ? '2px solid #ef4444'
+              ? '0.125rem solid #ef4444'
               : roomData.phase === 'mismatch'
-              ? '2px solid #3b82f6'
+              ? '0.125rem solid #3b82f6'
               : roomData.phase === 'trio'
-              ? '3px solid #e879f9'
-              : '1px solid #e2e8f0',
-          boxShadow: '0 4px 15px rgba(0,0,0,0.04)',
+              ? '0.1875rem solid #e879f9'
+              : '0.0625rem solid #e2e8f0',
+          boxShadow: '0 0.25rem 0.9375rem rgba(0,0,0,0.04)',
           transition: 'background-color 0.3s ease, border-color 0.3s ease',
         }}
       >
@@ -1516,16 +1510,16 @@ function App() {
             justifyContent: 'space-between',
             alignItems: 'center',
             flexWrap: 'wrap',
-            gap: '12px',
-            marginBottom: '16px',
+            gap: '0.75rem',
+            marginBottom: '1rem',
           }}
         >
           <h3
             style={{
               margin: 0,
-              fontSize: '16px',
+              fontSize: '1rem',
               color: roomData.phase === 'trio' ? '#ffffff' : '#1e293b',
-              textShadow: roomData.phase === 'trio' ? '0 1px 6px rgba(0,0,0,0.9)' : 'none',
+              textShadow: roomData.phase === 'trio' ? '0 0.0625rem 0.375rem rgba(0,0,0,0.9)' : 'none',
             }}
           >
             みんなのフリップ（
@@ -1541,14 +1535,14 @@ function App() {
                 <button
                   onClick={handleReveal}
                   style={{
-                    padding: '10px 20px',
+                    padding: '0.625rem 1.25rem',
                     backgroundColor: '#ef4444',
                     color: '#fff',
                     border: 'none',
-                    borderRadius: '10px',
+                    borderRadius: '0.625rem',
                     fontWeight: 'bold',
-                    fontSize: '14px',
-                    boxShadow: '0 4px 10px rgba(239, 68, 68, 0.3)',
+                    fontSize: '0.875rem',
+                    boxShadow: '0 0.25rem 0.625rem rgba(239, 68, 68, 0.3)',
                     cursor: 'pointer',
                   }}
                 >
@@ -1557,18 +1551,18 @@ function App() {
               )}
 
               {roomData.phase === 'revealed' && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <button
                     onClick={handleJudgeMismatch}
                     style={{
-                      padding: '10px 16px',
+                      padding: '0.625rem 1rem',
                       backgroundColor: '#2563eb',
                       color: '#fff',
                       border: 'none',
-                      borderRadius: '10px',
+                      borderRadius: '0.625rem',
                       fontWeight: 'bold',
-                      fontSize: '13px',
-                      boxShadow: '0 4px 10px rgba(37, 99, 235, 0.3)',
+                      fontSize: '0.8125rem',
+                      boxShadow: '0 0.25rem 0.625rem rgba(37, 99, 235, 0.3)',
                       cursor: 'pointer',
                     }}
                   >
@@ -1577,14 +1571,14 @@ function App() {
                   <button
                     onClick={handleJudgeMatch}
                     style={{
-                      padding: '10px 18px',
+                      padding: '0.625rem 1.125rem',
                       backgroundColor: '#dc2626',
                       color: '#fff',
                       border: 'none',
-                      borderRadius: '10px',
+                      borderRadius: '0.625rem',
                       fontWeight: 'bold',
-                      fontSize: '13px',
-                      boxShadow: '0 4px 10px rgba(220, 38, 38, 0.3)',
+                      fontSize: '0.8125rem',
+                      boxShadow: '0 0.25rem 0.625rem rgba(220, 38, 38, 0.3)',
                       cursor: 'pointer',
                     }}
                   >
@@ -1595,12 +1589,12 @@ function App() {
                     onClick={handleJudgeTrio}
                     aria-label="T"
                     style={{
-                      padding: '4px 6px',
+                      padding: '0.25rem 0.375rem',
                       backgroundColor: 'transparent',
                       color: 'rgba(148, 163, 184, 0.35)',
-                      border: '1px solid transparent',
-                      borderRadius: '6px',
-                      fontSize: '11px',
+                      border: '0.0625rem solid transparent',
+                      borderRadius: '0.375rem',
+                      fontSize: '0.6875rem',
                       fontWeight: 'bold',
                       cursor: 'pointer',
                       userSelect: 'none',
@@ -1614,7 +1608,7 @@ function App() {
           ) : (
             <div
               style={{
-                fontSize: '12px',
+                fontSize: '0.75rem',
                 fontWeight: 'bold',
                 color:
                   roomData.phase === 'cleared'
@@ -1625,8 +1619,8 @@ function App() {
                     ? '#701a75'
                     : '#64748b',
                 backgroundColor: 'rgba(255,255,255,0.85)',
-                padding: '6px 12px',
-                borderRadius: '8px',
+                padding: '0.375rem 0.75rem',
+                borderRadius: '0.5rem',
               }}
             >
               {isInitialSelectingForGuest && `🎲 ${roomData.hostName} がお題を選定中...`}
@@ -1643,11 +1637,11 @@ function App() {
           <div
             style={{
               textAlign: 'center',
-              padding: '32px 16px',
+              padding: '2rem 1rem',
               color: '#94a3b8',
-              fontSize: '14px',
-              border: '2px dashed #cbd5e1',
-              borderRadius: '12px',
+              fontSize: '0.875rem',
+              border: '0.125rem dashed #cbd5e1',
+              borderRadius: '0.75rem',
             }}
           >
             回答がロックされるとここにフリップが並びます
@@ -1656,8 +1650,8 @@ function App() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
-              gap: '12px',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 9rem), 1fr))',
+              gap: '0.75rem',
             }}
           >
             {Object.entries(answers).map(([uid, data]) => {
@@ -1674,14 +1668,14 @@ function App() {
                   style={{
                     border:
                       roomData.phase === 'cleared'
-                        ? '3px solid #ef4444'
+                        ? '0.1875rem solid #ef4444'
                         : roomData.phase === 'mismatch'
-                        ? '3px solid #3b82f6'
+                        ? '0.1875rem solid #3b82f6'
                         : roomData.phase === 'trio'
-                        ? '3px solid #fde047'
-                        : '2px solid #cbd5e1',
-                    borderRadius: '12px',
-                    padding: '8px',
+                        ? '0.1875rem solid #fde047'
+                        : '0.125rem solid #cbd5e1',
+                    borderRadius: '0.75rem',
+                    padding: '0.5rem',
                     backgroundColor:
                       roomData.phase === 'cleared'
                         ? '#fef2f2'
@@ -1691,7 +1685,7 @@ function App() {
                         ? undefined
                         : '#ffffff',
                     textAlign: 'center',
-                    boxShadow: '0 3px 8px rgba(0,0,0,0.05)',
+                    boxShadow: '0 0.1875rem 0.5rem rgba(0,0,0,0.05)',
                     transition: 'background-color 0.3s ease, border-color 0.3s ease',
                   }}
                 >
@@ -1705,7 +1699,7 @@ function App() {
                         objectFit: 'contain',
                         display: 'block',
                         backgroundColor: '#ffffff',
-                        borderRadius: '6px',
+                        borderRadius: '0.375rem',
                       }}
                     />
                   ) : (
@@ -1718,9 +1712,9 @@ function App() {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        borderRadius: '6px',
+                        borderRadius: '0.375rem',
                         fontWeight: 'bold',
-                        fontSize: '13px',
+                        fontSize: '0.8125rem',
                         letterSpacing: '0.05em',
                       }}
                     >
@@ -1729,9 +1723,9 @@ function App() {
                   )}
                   <div
                     style={{
-                      fontSize: '13px',
+                      fontSize: '0.8125rem',
                       fontWeight: 'bold',
-                      marginTop: '6px',
+                      marginTop: '0.375rem',
                       color:
                         roomData.phase === 'cleared'
                           ? '#991b1b'
@@ -1741,7 +1735,7 @@ function App() {
                           ? '#fef08a'
                           : '#1e293b',
                       textShadow:
-                        roomData.phase === 'trio' ? '0 1px 4px rgba(0,0,0,0.9)' : 'none',
+                        roomData.phase === 'trio' ? '0 0.0625rem 0.25rem rgba(0,0,0,0.9)' : 'none',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
@@ -1758,14 +1752,14 @@ function App() {
 
       {/* 緊急用：ホストが画面を開いたまま離席した時の手動引き継ぎリンク */}
       {!isHost && (
-        <div style={{ textAlign: 'right', marginTop: '12px' }}>
+        <div style={{ textAlign: 'right', marginTop: '0.75rem' }}>
           <button
             onClick={handleTakeOverHost}
             style={{
               background: 'none',
               border: 'none',
               color: '#94a3b8',
-              fontSize: '11px',
+              fontSize: '0.6875rem',
               textDecoration: 'none',
               cursor: 'default',
             }}
