@@ -146,24 +146,24 @@ export const FlipCanvas: React.FC<Props> = ({
   };
 
   return (
-    <div style={{ width: '100%', maxWidth: '640px', margin: '0 auto' }}>
+    <div style={{ width: '100%', maxWidth: '40rem', margin: '0 auto' }}>
       {/* フリップ本体（画面幅に合わせて伸縮するレスポンシブ比率 2:1） */}
       <div
         style={{
-          padding: 'clamp(8px, 2vw, 12px)',
+          padding: 'clamp(0.5rem, 0.25rem + 1.5vw, 0.75rem)',
           backgroundColor: isLocked ? '#dcfce7' : '#3b82f6',
-          borderRadius: '18px',
-          boxShadow: '0 8px 20px rgba(30, 41, 59, 0.12)',
+          borderRadius: '1.125rem',
+          boxShadow: '0 0.5rem 1.25rem rgba(30, 41, 59, 0.12)',
           transition: 'background-color 0.25s ease',
         }}
       >
         <div
           style={{
             backgroundColor: '#ffffff',
-            borderRadius: '12px',
+            borderRadius: '0.75rem',
             overflow: 'hidden',
             position: 'relative',
-            border: isLocked ? '2px solid #22c55e' : '2px solid #93c5fd',
+            border: isLocked ? '0.125rem solid #22c55e' : '0.125rem solid #93c5fd',
           }}
         >
           <canvas
@@ -171,8 +171,7 @@ export const FlipCanvas: React.FC<Props> = ({
             style={{
               width: '100%',
               aspectRatio: '2 / 1',
-              minHeight: '170px',
-              maxHeight: '320px',
+              minHeight: '10.625rem',
               display: 'block',
               touchAction: 'none',
               cursor: isLocked ? 'default' : 'crosshair',
@@ -182,13 +181,13 @@ export const FlipCanvas: React.FC<Props> = ({
           <div
             style={{
               position: 'absolute',
-              top: '8px',
-              right: '8px',
+              top: '0.5rem',
+              right: '0.5rem',
               background: isLocked ? '#16a34a' : 'rgba(241, 245, 249, 0.9)',
               color: isLocked ? '#fff' : '#64748b',
-              padding: '3px 10px',
-              borderRadius: '999px',
-              fontSize: '11px',
+              padding: '0.1875rem 0.625rem',
+              borderRadius: '62.4375rem',
+              fontSize: '0.6875rem',
               fontWeight: 'bold',
               pointerEvents: 'none',
             }}
@@ -201,9 +200,9 @@ export const FlipCanvas: React.FC<Props> = ({
       {/* 操作ボタンエリア */}
       <div
         style={{
-          marginTop: '14px',
+          marginTop: '0.875rem',
           display: 'flex',
-          gap: '8px',
+          gap: '0.5rem',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
@@ -211,16 +210,16 @@ export const FlipCanvas: React.FC<Props> = ({
       >
         {!isLocked ? (
           <>
-            <div style={{ display: 'flex', gap: '6px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
               <button
                 type="button"
                 onClick={() => setPenSize(penSize === 'normal' ? 'bold' : 'normal')}
                 style={{
-                  padding: '10px 12px',
+                  padding: '0.625rem 0.75rem',
                   backgroundColor: '#fff',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '8px',
-                  fontSize: '12px',
+                  border: '0.0625rem solid #cbd5e1',
+                  borderRadius: '0.5rem',
+                  fontSize: '0.75rem',
                   fontWeight: 'bold',
                   color: '#334155',
                   cursor: 'pointer',
@@ -235,11 +234,11 @@ export const FlipCanvas: React.FC<Props> = ({
                 disabled={!canUndo}
                 title="1つ戻る (Ctrl+Z)"
                 style={{
-                  padding: '10px 12px',
+                  padding: '0.625rem 0.75rem',
                   backgroundColor: '#fff',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '8px',
-                  fontSize: '12px',
+                  border: '0.0625rem solid #cbd5e1',
+                  borderRadius: '0.5rem',
+                  fontSize: '0.75rem',
                   fontWeight: 'bold',
                   color: canUndo ? '#334155' : '#cbd5e1',
                   cursor: canUndo ? 'pointer' : 'not-allowed',
@@ -253,11 +252,11 @@ export const FlipCanvas: React.FC<Props> = ({
                 onClick={handleClear}
                 disabled={!canUndo}
                 style={{
-                  padding: '10px 12px',
+                  padding: '0.625rem 0.75rem',
                   backgroundColor: '#fff',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '8px',
-                  fontSize: '12px',
+                  border: '0.0625rem solid #cbd5e1',
+                  borderRadius: '0.5rem',
+                  fontSize: '0.75rem',
                   fontWeight: 'bold',
                   color: canUndo ? '#ef4444' : '#cbd5e1',
                   cursor: canUndo ? 'pointer' : 'not-allowed',
@@ -272,15 +271,15 @@ export const FlipCanvas: React.FC<Props> = ({
               onClick={handleComplete}
               style={{
                 flex: 1,
-                minWidth: '140px',
-                padding: '12px 18px',
+                minWidth: 'min(100%, 8.75rem)',
+                padding: '0.75rem 1.125rem',
                 backgroundColor: '#2563eb',
                 color: '#fff',
                 border: 'none',
-                borderRadius: '10px',
-                fontSize: '15px',
+                borderRadius: '0.625rem',
+                fontSize: '0.9375rem',
                 fontWeight: 'bold',
-                boxShadow: '0 4px 10px rgba(37, 99, 235, 0.3)',
+                boxShadow: '0 0.25rem 0.625rem rgba(37, 99, 235, 0.3)',
                 cursor: 'pointer',
               }}
             >
@@ -293,12 +292,12 @@ export const FlipCanvas: React.FC<Props> = ({
             onClick={onUnlock}
             style={{
               width: '100%',
-              padding: '11px 20px',
+              padding: '0.6875rem 1.25rem',
               backgroundColor: '#fff',
               color: '#475569',
-              border: '2px solid #cbd5e1',
-              borderRadius: '10px',
-              fontSize: '14px',
+              border: '0.125rem solid #cbd5e1',
+              borderRadius: '0.625rem',
+              fontSize: '0.875rem',
               fontWeight: 'bold',
               cursor: 'pointer',
             }}
