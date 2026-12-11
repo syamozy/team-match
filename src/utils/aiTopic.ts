@@ -1,6 +1,7 @@
 const VANGUARD_HISTORY_KEY = 'vg_topic_history_v1';
 const MAX_HISTORY_COUNT = 25;
 const MIN_REQUEST_INTERVAL_MS = 3000; // 連続リクエストの最小間隔（3秒）
+const GEMINI_MODEL = 'gemini-3.5-flash'; // 3.5-flash 固定
 
 let lastRequestTimestamp = 0;
 
@@ -205,76 +206,65 @@ async function callGeminiJson(
     await sleep(MIN_REQUEST_INTERVAL_MS - elapsed);
   }
 
-  const models = ['gemini-3.5-flash', 'gemini-3.6-flash'];
-  let lastError = 'API呼び出しに失敗しました';
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(
+    apiKey
+  )}`;
 
-  for (const model of models) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`;
+  const postRequest = async (withThinkingZero: boolean) => {
+    lastRequestTimestamp = Date.now();
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: withThinkingZero
+          ? {
+              temperature: 1.0,
+              maxOutputTokens: 120,
+              thinkingConfig: { thinkingBudget: 0 },
+            }
+          : {
+              temperature: 1.0,
+              maxOutputTokens: 120,
+            },
+      }),
+    });
+  };
 
-    const postRequest = async (withThinkingZero: boolean) => {
-      lastRequestTimestamp = Date.now();
-      return fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: withThinkingZero
-            ? {
-                temperature: 1.0,
-                maxOutputTokens: 120,
-                thinkingConfig: { thinkingBudget: 0 },
-              }
-            : {
-                temperature: 1.0,
-                maxOutputTokens: 120,
-              },
-        }),
-      });
-    };
+  let useThinkingZero = true;
+  let response = await postRequest(useThinkingZero);
 
-    let useThinkingZero = true;
-    let response = await postRequest(useThinkingZero);
-
-    // thinkingConfig 非対応時は通常設定で再送
-    if (response.status === 400) {
-      useThinkingZero = false;
-      response = await postRequest(useThinkingZero);
-    }
-
-    // 429発生時は3.5秒待って1回リトライし、それでも429なら別モデルへフォールバック
-    if (response.status === 429) {
-      await sleep(3500);
-      response = await postRequest(useThinkingZero);
-      if (response.status === 429) {
-        lastError =
-          'APIの利用回数上限（429エラー）に達しました。20〜30秒ほど待ってから再度お試しください。';
-        continue;
-      }
-    }
-
-    if (!response.ok) {
-      if (response.status === 404) {
-        lastError = `API Error (404): モデルが見つかりません`;
-        continue;
-      }
-      const errText = await response.text();
-      throw new Error(`API Error (${response.status}): ${errText}`);
-    }
-
-    const data = await response.json();
-    const rawText =
-      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      throw new Error('AIの返答からJSONを解析できませんでした');
-    }
-    return JSON.parse(jsonMatch[0]) as Record<string, string>;
+  // thinkingConfig 非対応時は通常設定で再送
+  if (response.status === 400) {
+    useThinkingZero = false;
+    response = await postRequest(useThinkingZero);
   }
 
-  throw new Error(lastError);
+  // 429発生時は3.5秒待って1回だけ自動リトライ
+  if (response.status === 429) {
+    await sleep(3500);
+    response = await postRequest(useThinkingZero);
+  }
+
+  if (!response.ok) {
+    if (response.status === 429) {
+      throw new Error(
+        'APIの利用回数上限（429エラー）に達しました。20〜30秒ほど待ってから再度お試しください。'
+      );
+    }
+    const errText = await response.text();
+    throw new Error(`API Error (${response.status}): ${errText}`);
+  }
+
+  const data = await response.json();
+  const rawText =
+    data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+
+  const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) {
+    throw new Error('AIの返答からJSONを解析できませんでした');
+  }
+  return JSON.parse(jsonMatch[0]) as Record<string, string>;
 }
 
 // 通常のAIお題生成（先読みなし・1回のみ生成）
