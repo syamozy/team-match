@@ -19,6 +19,31 @@ export const FlipCanvas: React.FC<Props> = ({
   const [penSize, setPenSize] = useState<'normal' | 'bold'>('normal');
   const [canUndo, setCanUndo] = useState<boolean>(false);
 
+  // キャンバスサイズをコンテナ幅に合わせる（既存の描画データも保持）
+  const resizeCanvas = useCallback(() => {
+    const canvas = canvasRef.current;
+    const pad = padRef.current;
+    if (!canvas || !pad) return;
+
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    const ratio = Math.max(window.devicePixelRatio || 1, 1);
+    const data = pad.toData(); // 現在のストロークデータを退避
+
+    canvas.width = rect.width * ratio;
+    canvas.height = rect.height * ratio;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.scale(ratio, ratio);
+    }
+
+    pad.clear();
+    if (data && data.length > 0) {
+      pad.fromData(data); // リサイズ後にストロークを復元
+    }
+  }, []);
+
   // 1つ戻る（Undo）処理
   const handleUndo = useCallback(() => {
     const pad = padRef.current;
@@ -26,8 +51,8 @@ export const FlipCanvas: React.FC<Props> = ({
 
     const data = pad.toData();
     if (data && data.length > 0) {
-      data.pop(); // 最後の1ストロークを削除
-      pad.fromData(data); // 残りの線を再描画
+      data.pop();
+      pad.fromData(data);
       setCanUndo(data.length > 0);
     }
   }, [isLocked]);
@@ -36,33 +61,34 @@ export const FlipCanvas: React.FC<Props> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const ratio = Math.max(window.devicePixelRatio || 1, 1);
-    canvas.width = canvas.offsetWidth * ratio;
-    canvas.height = canvas.offsetHeight * ratio;
-    canvas.getContext('2d')?.scale(ratio, ratio);
-
     const pad = new SignaturePad(canvas, {
-      minWidth: 1.8,
-      maxWidth: 4,
+      minWidth: 2,
+      maxWidth: 4.5,
       penColor: '#1e293b',
     });
 
-    // 1ストローク描き終わるたびに「1つ戻る」ボタンを有効化
     pad.addEventListener('endStroke', () => {
       setCanUndo(!pad.isEmpty());
     });
 
     padRef.current = pad;
+    resizeCanvas();
+
+    // 画面回転やウィンドウリサイズ時に自動でキャンバス解像度を追従
+    const observer = new ResizeObserver(() => {
+      resizeCanvas();
+    });
+    observer.observe(canvas);
 
     return () => {
+      observer.disconnect();
       pad.off();
     };
-  }, []);
+  }, [resizeCanvas]);
 
   // PC用キーボードショートカット（Ctrl+Z / Cmd+Z）
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // テキスト入力欄（名前変更やお題入力）にフォーカスがある時はブラウザ標準のUndoを優先
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
@@ -80,11 +106,11 @@ export const FlipCanvas: React.FC<Props> = ({
   useEffect(() => {
     if (!padRef.current) return;
     if (penSize === 'bold') {
-      padRef.current.minWidth = 4;
-      padRef.current.maxWidth = 8;
+      padRef.current.minWidth = 4.5;
+      padRef.current.maxWidth = 9;
     } else {
-      padRef.current.minWidth = 1.8;
-      padRef.current.maxWidth = 4;
+      padRef.current.minWidth = 2;
+      padRef.current.maxWidth = 4.5;
     }
   }, [penSize]);
 
@@ -120,13 +146,13 @@ export const FlipCanvas: React.FC<Props> = ({
   };
 
   return (
-    <div style={{ width: '100%', maxWidth: '460px', margin: '0 auto' }}>
-      {/* フリップ本体（白板フレーム） */}
+    <div style={{ width: '100%', maxWidth: '640px', margin: '0 auto' }}>
+      {/* フリップ本体（画面幅に合わせて伸縮するレスポンシブ比率 2:1） */}
       <div
         style={{
-          padding: '10px',
+          padding: 'clamp(8px, 2vw, 12px)',
           backgroundColor: isLocked ? '#dcfce7' : '#3b82f6',
-          borderRadius: '16px',
+          borderRadius: '18px',
           boxShadow: '0 8px 20px rgba(30, 41, 59, 0.12)',
           transition: 'background-color 0.25s ease',
         }}
@@ -134,7 +160,7 @@ export const FlipCanvas: React.FC<Props> = ({
         <div
           style={{
             backgroundColor: '#ffffff',
-            borderRadius: '10px',
+            borderRadius: '12px',
             overflow: 'hidden',
             position: 'relative',
             border: isLocked ? '2px solid #22c55e' : '2px solid #93c5fd',
@@ -144,7 +170,9 @@ export const FlipCanvas: React.FC<Props> = ({
             ref={canvasRef}
             style={{
               width: '100%',
-              height: '210px',
+              aspectRatio: '2 / 1',
+              minHeight: '170px',
+              maxHeight: '320px',
               display: 'block',
               touchAction: 'none',
               cursor: isLocked ? 'default' : 'crosshair',
@@ -183,13 +211,12 @@ export const FlipCanvas: React.FC<Props> = ({
       >
         {!isLocked ? (
           <>
-            {/* 左側：ペン太さ・1つ戻る・全消し */}
             <div style={{ display: 'flex', gap: '6px' }}>
               <button
                 type="button"
                 onClick={() => setPenSize(penSize === 'normal' ? 'bold' : 'normal')}
                 style={{
-                  padding: '10px 10px',
+                  padding: '10px 12px',
                   backgroundColor: '#fff',
                   border: '1px solid #cbd5e1',
                   borderRadius: '8px',
@@ -240,14 +267,13 @@ export const FlipCanvas: React.FC<Props> = ({
               </button>
             </div>
 
-            {/* 右側：ロックボタン */}
             <button
               type="button"
               onClick={handleComplete}
               style={{
                 flex: 1,
-                minWidth: '130px',
-                padding: '12px 16px',
+                minWidth: '140px',
+                padding: '12px 18px',
                 backgroundColor: '#2563eb',
                 color: '#fff',
                 border: 'none',

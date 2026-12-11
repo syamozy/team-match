@@ -1,11 +1,17 @@
 import { useState, useEffect } from 'react';
-import { ref, onValue, set, update, remove } from 'firebase/database';
+import { ref, onValue, set, update, remove, onDisconnect } from 'firebase/database';
 import { db } from './firebase';
 import { FlipCanvas } from './components/FlipCanvas';
+import { generateTrendTopic } from './utils/aiTopic';
 
 type AnswerData = {
   name: string;
   image: string;
+};
+
+type MemberData = {
+  name: string;
+  joinedAt: number;
 };
 
 type GamePhase = 'answering' | 'revealed' | 'cleared';
@@ -14,10 +20,19 @@ type RoomData = {
   hostId: string;
   hostName: string;
   topic: string;
+  trendHint?: string;
+  isSelectingTopic?: boolean;
   phase: GamePhase;
   attempt: number;
   roundId: number;
   answers?: Record<string, AnswerData>;
+  members?: Record<string, MemberData>;
+};
+
+type DraftTopic = {
+  topic: string;
+  trendHint: string;
+  source: 'preset' | 'ai';
 };
 
 const PRESET_TOPICS = [
@@ -61,21 +76,38 @@ function App() {
   const [roomId, setRoomId] = useState<string>(getInitialRoomId);
   const [roomInput, setRoomInput] = useState<string>(roomId);
 
+  // 参加者リストの開閉状態
+  const [showMemberList, setShowMemberList] = useState<boolean>(false);
+
   // Firebaseから同期される部屋のデータ
   const [roomData, setRoomData] = useState<RoomData>({
     hostId: '',
     hostName: '',
     topic: PRESET_TOPICS[0],
+    trendHint: '',
+    isSelectingTopic: true,
     phase: 'answering',
     attempt: 1,
     roundId: 1,
     answers: {},
+    members: {},
   });
+
+  // ホスト専用：出題前のお題候補プレビュー
+  const [draftTopic, setDraftTopic] = useState<DraftTopic | null>(null);
 
   const [customTopicInput, setCustomTopicInput] = useState<string>('');
   const [isEditingTopic, setIsEditingTopic] = useState<boolean>(false);
 
-  // Firebase Realtime Database の監視
+  // AIお題生成用の状態
+  const [geminiKey, setGeminiKey] = useState<string>(
+    () => localStorage.getItem('gemini_api_key') || ''
+  );
+  const [isEditingApiKey, setIsEditingApiKey] = useState<boolean>(false);
+  const [apiKeyInput, setApiKeyInput] = useState<string>(geminiKey);
+  const [isGeneratingTopic, setIsGeneratingTopic] = useState<boolean>(false);
+
+  // 1. Firebase Realtime Database の部屋データ監視
   useEffect(() => {
     if (!roomId || !nickname) return;
 
@@ -87,17 +119,21 @@ function App() {
           hostId: data.hostId || '',
           hostName: data.hostName || 'ホスト',
           topic: data.topic || PRESET_TOPICS[0],
+          trendHint: data.trendHint || '',
+          isSelectingTopic: Boolean(data.isSelectingTopic),
           phase: data.phase || 'answering',
           attempt: data.attempt || 1,
           roundId: data.roundId || 1,
           answers: data.answers || {},
+          members: data.members || {},
         });
       } else {
-        // 部屋がまだ存在しない場合、最初の入室者（自分）をホストとして作成
         set(roomRef, {
           hostId: myId,
           hostName: nickname,
           topic: PRESET_TOPICS[0],
+          trendHint: '',
+          isSelectingTopic: true,
           phase: 'answering',
           attempt: 1,
           roundId: 1,
@@ -108,12 +144,42 @@ function App() {
     return () => unsubscribe();
   }, [roomId, nickname, myId]);
 
+  // 2. リアルタイム入退室（プレゼンス）管理
+  useEffect(() => {
+    if (!roomId || !nickname || isEditingName) return;
+
+    const myMemberRef = ref(db, `rooms/${roomId}/members/${myId}`);
+    const connectedRef = ref(db, '.info/connected');
+
+    const unsubscribe = onValue(connectedRef, (snap) => {
+      if (snap.val() === true) {
+        // 切断・ブラウザ閉じ時にサーバー側で自動削除するよう予約
+        onDisconnect(myMemberRef).remove();
+        // 自分を参加者リストに登録
+        set(myMemberRef, {
+          name: nickname,
+          joinedAt: Date.now(),
+        });
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      // 部屋移動・設定画面へ戻った時は手動で即削除
+      remove(myMemberRef);
+    };
+  }, [roomId, nickname, myId, isEditingName]);
+
   const isHost = roomData.hostId === myId;
   const answers = roomData.answers || {};
+  const members = roomData.members || {};
+  const memberEntries = Object.entries(members).sort(
+    ([, a], [, b]) => (a.joinedAt || 0) - (b.joinedAt || 0)
+  );
+  const memberCount = memberEntries.length;
   const isMyLocked = Boolean(answers[myId]);
   const answerCount = Object.keys(answers).length;
 
-  // 部屋に入る処理
   const joinRoom = (targetRoom: string) => {
     const cleaned = targetRoom.trim();
     if (!cleaned) return alert('合言葉（ルームID）を入力してください！');
@@ -123,24 +189,33 @@ function App() {
     window.history.replaceState({}, '', url.toString());
   };
 
-  // ランダムな4桁の部屋を作る
   const handleCreateRandomRoom = () => {
     const randomCode = Math.floor(1000 + Math.random() * 9000).toString();
     setRoomInput(randomCode);
     joinRoom(randomCode);
   };
 
-  // エントリー確定（名前＋部屋）
   const handleConfirmEntry = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedName = nameInput.trim();
     if (!trimmedName) return alert('ニックネームを入力してください！');
+
+    const prevRoomId = roomId;
+    const nextRoomId = roomInput.trim();
+
+    // 別の部屋へ移動する場合は前の部屋の参加者リストから自分を削除
+    if (prevRoomId && nextRoomId && prevRoomId !== nextRoomId) {
+      remove(ref(db, `rooms/${prevRoomId}/members/${myId}`));
+    }
+
     setNickname(trimmedName);
     sessionStorage.setItem('player_name', trimmedName);
     setIsEditingName(false);
+    setShowMemberList(false);
 
-    // すでに部屋にいて名前を変更した場合の同期
-    if (roomId) {
+    if (nextRoomId && nextRoomId !== prevRoomId) {
+      joinRoom(nextRoomId);
+    } else if (roomId) {
       if (answers[myId]) {
         update(ref(db, `rooms/${roomId}/answers/${myId}`), { name: trimmedName });
       }
@@ -148,45 +223,104 @@ function App() {
         update(ref(db, `rooms/${roomId}`), { hostName: trimmedName });
       }
     }
-    if (!roomId && roomInput.trim()) {
-      joinRoom(roomInput);
-    }
   };
 
-  // 招待URLをクリップボードにコピー
   const handleCopyInviteUrl = () => {
     navigator.clipboard.writeText(window.location.href);
     alert(`招待URLをコピーしました！\n友達に送ると同じ部屋（${roomId}）に参加者として入れます。`);
   };
 
-  // ホスト権限の引き継ぎ（ホストが離脱した時の救済用）
   const handleTakeOverHost = () => {
     if (!roomId) return;
     if (window.confirm('この部屋のホスト（進行役）を引き継ぎますか？')) {
       update(ref(db, `rooms/${roomId}`), {
         hostId: myId,
         hostName: nickname,
+        isSelectingTopic: false,
       });
     }
   };
 
   // --- ホスト専用のゲーム操作書き込み ---
-  const resetRoundInDb = (nextTopic: string, nextAttempt: number) => {
+  const setSelectingState = (selecting: boolean) => {
+    if (!roomId || !isHost) return;
+    update(ref(db, `rooms/${roomId}`), { isSelectingTopic: selecting });
+  };
+
+  const resetRoundInDb = (nextTopic: string, nextAttempt: number, trendHint = '') => {
     if (!roomId || !isHost) return;
     update(ref(db, `rooms/${roomId}`), {
       topic: nextTopic,
+      trendHint,
+      isSelectingTopic: false,
       phase: 'answering',
       attempt: nextAttempt,
       roundId: (roomData.roundId || 1) + 1,
       answers: null,
     });
+    setDraftTopic(null);
   };
 
-  const handleRandomTopic = () => {
+  const handleRollPresetTopic = () => {
     if (!isHost) return;
-    const candidates = PRESET_TOPICS.filter((t) => t !== roomData.topic);
+    setSelectingState(true);
+    const currentExclude = draftTopic?.topic || roomData.topic;
+    const candidates = PRESET_TOPICS.filter((t) => t !== currentExclude);
     const next = candidates[Math.floor(Math.random() * candidates.length)];
-    resetRoundInDb(next, 1);
+    setDraftTopic({
+      topic: next,
+      trendHint: '定番プリセット',
+      source: 'preset',
+    });
+    setIsEditingTopic(false);
+    setIsEditingApiKey(false);
+  };
+
+  const handleRollAiTopic = async () => {
+    if (!isHost || isGeneratingTopic) return;
+    if (!geminiKey) {
+      setIsEditingApiKey(true);
+      setIsEditingTopic(false);
+      return;
+    }
+
+    setSelectingState(true);
+    setIsGeneratingTopic(true);
+    setIsEditingTopic(false);
+    try {
+      const currentExclude = draftTopic?.topic || roomData.topic;
+      const { topic: aiTopic, trendUsed } = await generateTrendTopic(
+        geminiKey,
+        currentExclude
+      );
+      setDraftTopic({
+        topic: aiTopic,
+        trendHint: trendUsed,
+        source: 'ai',
+      });
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'エラーが発生しました';
+      alert(`AIお題生成に失敗しました：\n${msg}\n\nAPIキーが正しいか確認してください。`);
+      setIsEditingApiKey(true);
+    } finally {
+      setIsGeneratingTopic(false);
+    }
+  };
+
+  const handleCancelDraft = () => {
+    setDraftTopic(null);
+    setSelectingState(false);
+  };
+
+  const handleConfirmDraftTopic = () => {
+    if (!draftTopic || !isHost) return;
+    const hintToSave = draftTopic.source === 'ai' ? draftTopic.trendHint : '';
+    resetRoundInDb(draftTopic.topic, roomData.attempt, hintToSave);
+  };
+
+  const handleReplaySameTopic = () => {
+    if (!isHost) return;
+    resetRoundInDb(roomData.topic, roomData.attempt, roomData.trendHint || '');
   };
 
   const handleSetCustomTopic = (e: React.FormEvent) => {
@@ -194,9 +328,29 @@ function App() {
     if (!isHost) return;
     const trimmed = customTopicInput.trim();
     if (!trimmed) return;
-    resetRoundInDb(trimmed, 1);
+    resetRoundInDb(trimmed, roomData.attempt, '');
     setCustomTopicInput('');
     setIsEditingTopic(false);
+  };
+
+  const handleSaveApiKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = apiKeyInput.trim();
+    localStorage.setItem('gemini_api_key', trimmed);
+    setGeminiKey(trimmed);
+    setIsEditingApiKey(false);
+    if (trimmed) {
+      setSelectingState(true);
+      setIsGeneratingTopic(true);
+      generateTrendTopic(trimmed, draftTopic?.topic || roomData.topic)
+        .then(({ topic: aiTopic, trendUsed }) => {
+          setDraftTopic({ topic: aiTopic, trendHint: trendUsed, source: 'ai' });
+        })
+        .catch((err) => {
+          alert(`生成エラー: ${err.message}`);
+        })
+        .finally(() => setIsGeneratingTopic(false));
+    }
   };
 
   const handleReveal = () => {
@@ -210,9 +364,28 @@ function App() {
     update(ref(db, `rooms/${roomId}`), { phase: 'cleared' });
   };
 
+  const handleStartNextQuestion = () => {
+    if (!isHost) return;
+    update(ref(db, `rooms/${roomId}`), {
+      attempt: 1,
+      phase: 'answering',
+      isSelectingTopic: true,
+      roundId: (roomData.roundId || 1) + 1,
+      answers: null,
+    });
+    handleRollAiTopic();
+  };
+
   const handleJudgeMismatch = () => {
     if (!isHost) return;
-    resetRoundInDb(roomData.topic, roomData.attempt + 1);
+    update(ref(db, `rooms/${roomId}`), {
+      phase: 'answering',
+      attempt: roomData.attempt + 1,
+      isSelectingTopic: true,
+      roundId: (roomData.roundId || 1) + 1,
+      answers: null,
+    });
+    setDraftTopic(null);
   };
 
   // --- 全員（ホスト＆参加者）の回答操作 ---
@@ -230,8 +403,10 @@ function App() {
   };
 
   const showLobby = isEditingName || !roomId;
+  const isSelecting = Boolean(roomData.isSelectingTopic);
+  const isWaitingForNextTopic = !isHost && isSelecting;
 
-  // 1. ロビー画面（ここで return して終了する）
+  // 1. ロビー画面
   if (showLobby) {
     return (
       <div style={{ padding: '16px', maxWidth: '820px', margin: '0 auto' }}>
@@ -338,18 +513,14 @@ function App() {
     );
   }
 
-  // 2. ゲーム本編（ロビーを抜けた後に初めてマウントされる）
+  // 2. ゲーム本編
   return (
     <div style={{ padding: '16px', maxWidth: '820px', margin: '0 auto' }}>
-      {/* トップバー：役割バッジ・プレイヤー情報・招待 */}
+      {/* トップバー：役割バッジ・参加者人数（クリックで展開）・招待 */}
       <header
         style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '8px',
-          backgroundColor: 'rgba(255, 255, 255, 0.85)',
+          position: 'relative',
+          backgroundColor: 'rgba(255, 255, 255, 0.9)',
           backdropFilter: 'blur(6px)',
           padding: '10px 16px',
           borderRadius: '12px',
@@ -359,90 +530,173 @@ function App() {
           fontSize: '13px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          {isHost ? (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '8px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            {isHost ? (
+              <span
+                style={{
+                  backgroundColor: '#fef3c7',
+                  color: '#b45309',
+                  border: '1px solid #f59e0b',
+                  padding: '2px 8px',
+                  borderRadius: '6px',
+                  fontWeight: 'bold',
+                  fontSize: '12px',
+                }}
+              >
+                👑 ホスト
+              </span>
+            ) : (
+              <span
+                style={{
+                  backgroundColor: '#f1f5f9',
+                  color: '#475569',
+                  border: '1px solid #cbd5e1',
+                  padding: '2px 8px',
+                  borderRadius: '6px',
+                  fontWeight: 'bold',
+                  fontSize: '12px',
+                }}
+              >
+                🙋 参加者
+              </span>
+            )}
+
+            <span>
+              <strong>{nickname}</strong>
+            </span>
+
             <span
               style={{
-                backgroundColor: '#fef3c7',
-                color: '#b45309',
-                border: '1px solid #f59e0b',
+                backgroundColor: '#eff6ff',
+                color: '#1d4ed8',
                 padding: '2px 8px',
                 borderRadius: '6px',
                 fontWeight: 'bold',
-                fontSize: '12px',
               }}
             >
-              👑 ホスト（進行役）
+              部屋：{roomId}
             </span>
-          ) : (
-            <span
+
+            {/* ★ リアルタイム参加者数ボタン（クリックで参加者一覧を展開） */}
+            <button
+              type="button"
+              onClick={() => setShowMemberList((prev) => !prev)}
               style={{
-                backgroundColor: '#f1f5f9',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                backgroundColor: showMemberList ? '#dcfce7' : '#f0fdf4',
+                color: '#15803d',
+                border: '1px solid #86efac',
+                padding: '3px 10px',
+                borderRadius: '999px',
+                fontWeight: 'bold',
+                fontSize: '12px',
+                cursor: 'pointer',
+              }}
+            >
+              <span>👥 {memberCount}人参加中</span>
+              <span style={{ fontSize: '10px' }}>{showMemberList ? '▲' : '▼'}</span>
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <button
+              onClick={handleCopyInviteUrl}
+              style={{
+                padding: '5px 10px',
+                fontSize: '12px',
+                fontWeight: 'bold',
+                color: '#2563eb',
+                backgroundColor: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                borderRadius: '8px',
+                cursor: 'pointer',
+              }}
+            >
+              🔗 招待URL
+            </button>
+            <button
+              onClick={() => {
+                setNameInput(nickname);
+                setRoomInput(roomId);
+                setIsEditingName(true);
+              }}
+              style={{
+                padding: '5px 10px',
+                fontSize: '12px',
+                fontWeight: 'bold',
                 color: '#475569',
+                backgroundColor: '#f8fafc',
                 border: '1px solid #cbd5e1',
-                padding: '2px 8px',
-                borderRadius: '6px',
-                fontWeight: 'bold',
-                fontSize: '12px',
+                borderRadius: '8px',
+                cursor: 'pointer',
               }}
             >
-              🙋 参加者
-            </span>
-          )}
-
-          <span>
-            <strong>{nickname}</strong>
-          </span>
-
-          <span
-            style={{
-              backgroundColor: '#eff6ff',
-              color: '#1d4ed8',
-              padding: '2px 8px',
-              borderRadius: '6px',
-              fontWeight: 'bold',
-            }}
-          >
-            部屋：{roomId}
-          </span>
+              設定
+            </button>
+          </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '6px' }}>
-          <button
-            onClick={handleCopyInviteUrl}
+        {/* ★ クリックで開くリアルタイム参加者リスト */}
+        {showMemberList && (
+          <div
             style={{
-              padding: '5px 10px',
-              fontSize: '12px',
-              fontWeight: 'bold',
-              color: '#2563eb',
-              backgroundColor: '#eff6ff',
-              border: '1px solid #bfdbfe',
-              borderRadius: '8px',
-              cursor: 'pointer',
+              marginTop: '10px',
+              paddingTop: '10px',
+              borderTop: '1px solid #e2e8f0',
             }}
           >
-            🔗 招待URLコピー
-          </button>
-          <button
-            onClick={() => {
-              setNameInput(nickname);
-              setRoomInput(roomId);
-              setIsEditingName(true);
-            }}
-            style={{
-              padding: '5px 10px',
-              fontSize: '12px',
-              fontWeight: 'bold',
-              color: '#475569',
-              backgroundColor: '#f8fafc',
-              border: '1px solid #cbd5e1',
-              borderRadius: '8px',
-              cursor: 'pointer',
-            }}
-          >
-            設定
-          </button>
-        </div>
+            <div style={{ fontSize: '11px', color: '#64748b', marginBottom: '6px', fontWeight: 'bold' }}>
+              現在入室中のメンバー（{memberCount}人）
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+              {memberEntries.map(([uid, info]) => {
+                const isMemberHost = uid === roomData.hostId;
+                const isMe = uid === myId;
+                const hasAnswered = Boolean(answers[uid]);
+
+                return (
+                  <span
+                    key={uid}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '4px 10px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                      backgroundColor: isMemberHost ? '#fef3c7' : '#f8fafc',
+                      color: isMemberHost ? '#92400e' : '#334155',
+                      border: isMe ? '1.5px solid #3b82f6' : '1px solid #cbd5e1',
+                    }}
+                  >
+                    {isMemberHost && <span>👑</span>}
+                    <span>{info.name}</span>
+                    {isMe && (
+                      <span style={{ fontSize: '10px', color: '#2563eb' }}>（あなた）</span>
+                    )}
+                    {hasAnswered && (
+                      <span title="回答ロック済み" style={{ fontSize: '11px' }}>
+                        🔒
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </header>
 
       {/* お題ボード */}
@@ -472,23 +726,67 @@ function App() {
           第 {roomData.attempt} 回目の挑戦
         </span>
 
-        <h1
+        {/* 行数が変わっても高さがガタつかない固定高さコンテナ */}
+        <div
           style={{
-            margin: '4px 0 12px',
-            fontSize: 'clamp(19px, 4.5vw, 26px)',
-            lineHeight: 1.4,
+            minHeight: '3.2em',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            margin: '4px 0 8px',
           }}
         >
-          {roomData.topic}
-        </h1>
+          <h1
+            style={{
+              margin: 0,
+              fontSize: 'clamp(18px, 4.2vw, 24px)',
+              lineHeight: 1.4,
+              color: isWaitingForNextTopic ? '#94a3b8' : '#ffffff',
+            }}
+          >
+            {isWaitingForNextTopic ? '（お題出題中...）' : roomData.topic}
+          </h1>
+        </div>
+
+        {/* トレンドバッジ枠 */}
+        <div style={{ minHeight: '24px', marginBottom: '8px' }}>
+          {!isWaitingForNextTopic && roomData.trendHint && (
+            <span
+              style={{
+                fontSize: '11px',
+                backgroundColor: 'rgba(168, 85, 247, 0.25)',
+                color: '#e9d5ff',
+                border: '1px solid rgba(192, 132, 252, 0.4)',
+                padding: '2px 10px',
+                borderRadius: '999px',
+              }}
+            >
+              🔥 {roomData.trendHint}
+            </span>
+          )}
+        </div>
 
         {isHost ? (
           <>
-            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap', marginTop: '8px' }}>
-              <button
-                onClick={handleRandomTopic}
+            {isSelecting && !draftTopic && (
+              <div
                 style={{
-                  padding: '7px 14px',
+                  fontSize: '12px',
+                  color: '#fde047',
+                  fontWeight: 'bold',
+                  marginBottom: '10px',
+                }}
+              >
+                👇 次のお題を抽選するか、同じお題で再出題してください（参加者には「お題出題中...」と表示中）
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <button
+                onClick={handleRollPresetTopic}
+                style={{
+                  padding: '8px 12px',
                   fontSize: '12px',
                   fontWeight: 'bold',
                   backgroundColor: 'rgba(255,255,255,0.1)',
@@ -498,12 +796,37 @@ function App() {
                   cursor: 'pointer',
                 }}
               >
-                🎲 お題をランダム変更
+                🎲 定番候補を引く
               </button>
+
               <button
-                onClick={() => setIsEditingTopic(!isEditingTopic)}
+                onClick={handleRollAiTopic}
+                disabled={isGeneratingTopic}
                 style={{
-                  padding: '7px 14px',
+                  padding: '8px 14px',
+                  fontSize: '12px',
+                  fontWeight: 'bold',
+                  background: 'linear-gradient(135deg, #7c3aed 0%, #2563eb 100%)',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  cursor: isGeneratingTopic ? 'wait' : 'pointer',
+                  boxShadow: '0 2px 8px rgba(124, 58, 237, 0.4)',
+                }}
+              >
+                {isGeneratingTopic ? '⏳ 候補を生成中...' : '✨ AIお題候補を引く'}
+              </button>
+
+              <button
+                onClick={() => {
+                  const nextOpen = !isEditingTopic;
+                  setIsEditingTopic(nextOpen);
+                  setIsEditingApiKey(false);
+                  setDraftTopic(null);
+                  setSelectingState(nextOpen);
+                }}
+                style={{
+                  padding: '8px 12px',
                   fontSize: '12px',
                   fontWeight: 'bold',
                   backgroundColor: 'rgba(255,255,255,0.1)',
@@ -515,8 +838,149 @@ function App() {
               >
                 ✏️ 自由入力
               </button>
+
+              {isSelecting && (
+                <button
+                  onClick={handleReplaySameTopic}
+                  style={{
+                    padding: '8px 12px',
+                    fontSize: '12px',
+                    fontWeight: 'bold',
+                    backgroundColor: '#0284c7',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  🔁 今のまま出題する
+                </button>
+              )}
+
+              {geminiKey && (
+                <button
+                  onClick={() => {
+                    setApiKeyInput(geminiKey);
+                    setIsEditingApiKey(!isEditingApiKey);
+                    setIsEditingTopic(false);
+                  }}
+                  title="Gemini APIキー設定"
+                  style={{
+                    padding: '8px 10px',
+                    fontSize: '12px',
+                    backgroundColor: 'rgba(255,255,255,0.06)',
+                    color: '#94a3b8',
+                    border: '1px solid rgba(255,255,255,0.15)',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  🔑
+                </button>
+              )}
             </div>
 
+            {/* ホスト専用：お題候補プレビューカード */}
+            {draftTopic && (
+              <div
+                style={{
+                  maxWidth: '520px',
+                  margin: '16px auto 0',
+                  padding: '14px 16px',
+                  backgroundColor: 'rgba(30, 41, 59, 0.95)',
+                  border: '2px solid #8b5cf6',
+                  borderRadius: '14px',
+                  boxShadow: '0 8px 20px rgba(0, 0, 0, 0.3)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '6px',
+                    fontSize: '11px',
+                  }}
+                >
+                  <span style={{ color: '#c4b5fd', fontWeight: 'bold' }}>
+                    👀 次のお題候補（確定するまで参加者には見えません）
+                  </span>
+                  <button
+                    onClick={handleCancelDraft}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#94a3b8',
+                      cursor: 'pointer',
+                      fontSize: '12px',
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    minHeight: '3.0em',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '17px',
+                    fontWeight: 'bold',
+                    color: '#fff',
+                    padding: '6px 4px',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {draftTopic.topic}
+                </div>
+
+                <div style={{ fontSize: '11px', color: '#a78bfa', marginBottom: '12px' }}>
+                  カテゴリ：{draftTopic.trendHint}
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    onClick={
+                      draftTopic.source === 'ai' ? handleRollAiTopic : handleRollPresetTopic
+                    }
+                    disabled={isGeneratingTopic}
+                    style={{
+                      padding: '8px 14px',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                      backgroundColor: '#334155',
+                      color: '#e2e8f0',
+                      border: '1px solid #475569',
+                      borderRadius: '8px',
+                      cursor: isGeneratingTopic ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {isGeneratingTopic ? '⏳ 引き直し中...' : '🔄 別の候補を引く'}
+                  </button>
+
+                  <button
+                    onClick={handleConfirmDraftTopic}
+                    disabled={isGeneratingTopic}
+                    style={{
+                      padding: '8px 18px',
+                      fontSize: '13px',
+                      fontWeight: 'bold',
+                      backgroundColor: '#16a34a',
+                      color: '#fff',
+                      border: 'none',
+                      borderRadius: '8px',
+                      boxShadow: '0 2px 8px rgba(22, 163, 74, 0.4)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ✅ このお題で出題する！
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 自由入力フォーム */}
             {isEditingTopic && (
               <form
                 onSubmit={handleSetCustomTopic}
@@ -558,10 +1022,62 @@ function App() {
                 </button>
               </form>
             )}
+
+            {/* Gemini APIキー入力フォーム */}
+            {isEditingApiKey && (
+              <form
+                onSubmit={handleSaveApiKey}
+                style={{
+                  maxWidth: '460px',
+                  margin: '14px auto 0',
+                  padding: '12px',
+                  backgroundColor: 'rgba(15, 23, 42, 0.8)',
+                  borderRadius: '10px',
+                  border: '1px solid #334155',
+                  textAlign: 'left',
+                }}
+              >
+                <div style={{ fontSize: '11px', color: '#cbd5e1', marginBottom: '6px' }}>
+                  Google AI Studio の Gemini APIキーを入力（ブラウザにのみ保存されます）
+                </div>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <input
+                    type="password"
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder="AQ.Ab... / AIzaSy..."
+                    style={{
+                      flex: 1,
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      fontSize: '13px',
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    style={{
+                      padding: '8px 14px',
+                      backgroundColor: '#7c3aed',
+                      color: '#fff',
+                      border: 'none',
+                      borderRadius: '6px',
+                      fontWeight: 'bold',
+                      fontSize: '12px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    保存して候補を引く
+                  </button>
+                </div>
+              </form>
+            )}
           </>
         ) : (
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>
-            👑 ホスト（{roomData.hostName}）が出題しています
+            {isWaitingForNextTopic
+              ? `👑 ホスト（${roomData.hostName}）がお題を選んでいます...`
+              : `👑 ホスト（${roomData.hostName}）が出題しています`}
           </div>
         )}
       </section>
@@ -569,17 +1085,37 @@ function App() {
       {/* フェーズ1：回答入力エリア */}
       {roomData.phase === 'answering' && (
         <section style={{ marginBottom: '28px' }}>
-          <FlipCanvas
-            isLocked={isMyLocked}
-            resetTrigger={roomData.roundId}
-            onSubmit={handleSaveAnswer}
-            onUnlock={handleUnlock}
-          />
+          {isWaitingForNextTopic ? (
+            <div
+              style={{
+                width: '100%',
+                maxWidth: '640px',
+                margin: '0 auto',
+                padding: '48px 20px',
+                textAlign: 'center',
+                backgroundColor: 'rgba(255, 255, 255, 0.85)',
+                borderRadius: '18px',
+                border: '2px dashed #cbd5e1',
+                color: '#64748b',
+                fontSize: '14px',
+                fontWeight: 'bold',
+              }}
+            >
+              お題が確定するとフリップが表示されます...
+            </div>
+          ) : (
+            <FlipCanvas
+              isLocked={isMyLocked}
+              resetTrigger={roomData.roundId}
+              onSubmit={handleSaveAnswer}
+              onUnlock={handleUnlock}
+            />
+          )}
         </section>
       )}
 
       {/* フェーズ3：クリア祝福バナー */}
-      {roomData.phase === 'cleared' && (
+      {roomData.phase === 'cleared' && !isWaitingForNextTopic && (
         <section
           style={{
             background: 'linear-gradient(135deg, #fef9c3 0%, #fef08a 100%)',
@@ -600,20 +1136,21 @@ function App() {
           </p>
           {isHost ? (
             <button
-              onClick={handleRandomTopic}
+              onClick={handleStartNextQuestion}
+              disabled={isGeneratingTopic}
               style={{
-                padding: '12px 28px',
-                backgroundColor: '#ca8a04',
+                padding: '12px 26px',
+                background: 'linear-gradient(135deg, #7c3aed 0%, #2563eb 100%)',
                 color: '#fff',
                 border: 'none',
                 borderRadius: '12px',
-                fontSize: '16px',
+                fontSize: '15px',
                 fontWeight: 'bold',
-                boxShadow: '0 4px 12px rgba(202, 138, 4, 0.35)',
-                cursor: 'pointer',
+                boxShadow: '0 4px 12px rgba(124, 58, 237, 0.35)',
+                cursor: isGeneratingTopic ? 'wait' : 'pointer',
               }}
             >
-              次のお題へ進む →
+              {isGeneratingTopic ? '⏳ 次のお題を準備中...' : '✨ 次のお題を選ぶ →'}
             </button>
           ) : (
             <div style={{ fontSize: '13px', color: '#854d0e', fontWeight: 'bold' }}>
@@ -645,12 +1182,12 @@ function App() {
           }}
         >
           <h3 style={{ margin: 0, fontSize: '16px', color: '#334155' }}>
-            みんなのフリップ（<span style={{ color: '#2563eb' }}>{answerCount}</span>人回答）
+            みんなのフリップ（<span style={{ color: '#2563eb' }}>{answerCount}</span> / {memberCount}人回答）
           </h3>
 
           {isHost ? (
             <>
-              {roomData.phase === 'answering' && (
+              {roomData.phase === 'answering' && !isSelecting && (
                 <button
                   onClick={handleReveal}
                   style={{
@@ -716,9 +1253,10 @@ function App() {
                 borderRadius: '8px',
               }}
             >
-              {roomData.phase === 'answering' && `👑 ${roomData.hostName} のオープン待ち...`}
-              {roomData.phase === 'revealed' && `👑 ${roomData.hostName} が判定中...`}
-              {roomData.phase === 'cleared' && `🎉 クリア！`}
+              {isWaitingForNextTopic && `🎲 ${roomData.hostName} がお題を選定中...`}
+              {!isWaitingForNextTopic && roomData.phase === 'answering' && `👑 ${roomData.hostName} のオープン待ち...`}
+              {!isWaitingForNextTopic && roomData.phase === 'revealed' && `👑 ${roomData.hostName} が判定中...`}
+              {!isWaitingForNextTopic && roomData.phase === 'cleared' && `🎉 クリア！`}
             </div>
           )}
         </div>
