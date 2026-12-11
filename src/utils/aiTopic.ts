@@ -1,16 +1,17 @@
 const VANGUARD_HISTORY_KEY = 'vg_topic_history_v1';
-const MAX_HISTORY_COUNT = 25;
+const MAX_HISTORY_COUNT = 30;
+const BATCH_SIZE = 12; // 1回のAPI呼び出しで一括生成する問題数
+const REFILL_THRESHOLD = 3; // 残りストックがこの数以下になったら裏で自動補充
 
 type TopicResult = { topic: string; trendUsed: string };
 
-// 裏側で先読みしておくキャッシュ（待ち時間ゼロ表示用）
-let cachedNormalTopic: TopicResult | null = null;
-let isPrefetchingNormal = false;
+// メモリ上のストックプール（即出し用）
+let normalPool: TopicResult[] = [];
+let isFetchingNormal = false;
 
-let cachedVanguardTopic: TopicResult | null = null;
-let isPrefetchingVanguard = false;
+let vanguardPool: TopicResult[] = [];
+let isFetchingVanguard = false;
 
-// 直近のヴァンガードお題履歴を取得・保存するヘルパー
 function getVanguardHistory(): string[] {
   try {
     const raw = localStorage.getItem(VANGUARD_HISTORY_KEY);
@@ -20,184 +21,65 @@ function getVanguardHistory(): string[] {
   }
 }
 
-function saveVanguardHistory(newTopic: string): void {
+function saveVanguardHistoryBatch(newTopics: string[]): void {
   try {
-    const current = getVanguardHistory().filter((t) => t !== newTopic);
-    const updated = [newTopic, ...current].slice(0, MAX_HISTORY_COUNT);
-    localStorage.setItem(VANGUARD_HISTORY_KEY, JSON.stringify(updated));
+    const current = getVanguardHistory();
+    const merged = Array.from(new Set([...newTopics, ...current])).slice(
+      0,
+      MAX_HISTORY_COUNT
+    );
+    localStorage.setItem(VANGUARD_HISTORY_KEY, JSON.stringify(merged));
   } catch {
     // ストレージ制限時は無視
   }
 }
 
-// 28種類の細分化された切り口（王道〜マイナー・コア層向けまで網羅）
+// 28種類の細分化された切り口
 const VANGUARD_ANGLES: { label: string; detail: string }[] = [
-  {
-    label: '無印〜G期アニメキャラ',
-    detail:
-      '無印・アジアサーキット・リンクジョーカー・レギオンメイト・Gシリーズの登場人物（メインからサブキャラ、敵役まで幅広く）',
-  },
-  {
-    label: 'overDress〜Divinezキャラ',
-    detail:
-      'overDress・will+Dress・Divinezシリーズの登場人物（チームメンバー、デラックス出場者、運命者・宿命者の使い手など）',
-  },
-  {
-    label: '初期〜G期の象徴ユニット',
-    detail:
-      '無印〜G期に登場した代表的なグレード3やGユニット（エースカード、切り札、アニメで印象的だったユニット）',
-  },
-  {
-    label: 'Dシリーズ・運命者/宿命者',
-    detail:
-      'Dシリーズ（スタンダード）のライドライン主軸ユニット、邂逅ユニット、運命者・宿命者・ドレス系ユニット',
-  },
-  {
-    label: '完全ガード・守護者',
-    detail:
-      '歴代の完全ガード（守護者）ユニット、イラストや名前が印象的な完全ガード、特殊な完全ガード',
-  },
-  {
-    label: 'トリガーユニット',
-    detail:
-      'クリティカル・ヒール・ドロートリガー、スタンドトリガー、オーバートリガー（国家別・汎用）のイラストや思い出',
-  },
-  {
-    label: '24クランの個性',
-    detail:
-      '旧24クラン（ロイヤルパラディン、かげろう、オラクルシンクタンク、スパイクブラザーズ、ぬばたま、バミューダ△など）の特徴やイメージ',
-  },
-  {
-    label: '6大国家の個性',
-    detail:
-      'ドラゴンエンパイア、ダークステイツ、ブラントゲート、ケテルサンクチュアリ、ストイケイア、リリカルモナステリオの国家イメージ',
-  },
-  {
-    label: '歴代キーワード能力',
-    detail:
-      'リミットブレイク(LB4)、ブレイクライド、双闘(レギオン)、超越(ストライド)、GB、イマジナリーギフト、オーバードレス、ペルソナライド、ディヴァインスキルなど',
-  },
-  {
-    label: '環境を席巻したデッキ',
-    detail:
-      '歴代環境（無印環境、G環境、Vスタン、Pスタン、Dスタン）で猛威を振るったデッキタイプや一世を風靡したアーキタイプ',
-  },
-  {
-    label: 'トラウマ・壊れカード',
-    detail:
-      'ファイターズルール（制限・禁止）にかけられたカードや、対面に出てくると絶望した凶悪・理不尽なカード',
-  },
-  {
-    label: '名セリフ・掛け声',
-    detail:
-      'アニメのライド口上、ファイト中の決めゼリフ、印象的な叫び声や迷言（「スタンドアップ・ヴァンガード！」「イメージしろ！」など）',
-  },
-  {
-    label: 'アニメOP・ED主題歌',
-    detail:
-      '歴代アニメのオープニング・エンディング曲、挿入歌、アーティスト（JAM Project、サイキックラバー、ブシロード関連楽曲など）',
-  },
-  {
-    label: 'アニメの伝説回・名シーン',
-    detail:
-      '歴代アニメで語り草になっている熱いファイト、衝撃の展開、ギャグ回・日常回（水着回、合宿回、学園祭など）',
-  },
-  {
-    label: '種族・イラスト特徴',
-    detail:
-      'フレイムドラゴン、ヒューマン、エルフ、エンジェル、ワービースト、サイバロイド、マーメイドなどの種族や、武器（剣・槍・銃）を構えたユニット',
-  },
-  {
-    label: '惑星クレイの地域・設定',
-    detail:
-      'ユナイテッドサンクチュアリ、ドラゴンエンパイア、ダークゾーン、スターゲート、メガラニカ、ズーの地理や、クレイの時代背景・設定',
-  },
-  {
-    label: 'イラストレーター・レアリティ',
-    detail:
-      'SP、SVR、LSR、DSR、SECなどの高レアリティ仕様や、箔押し・特別イラスト・コラボカード（記録の継承者など）',
-  },
-  {
-    label: '序盤〜中盤の優秀サブカード',
-    detail:
-      'グレード1・グレード2の優秀なアタッカー、ブースター、サーチ役、コスト回復（CC/SC）要員の定番カード',
-  },
-  {
-    label: 'オーダーカード',
-    detail:
-      'ノーマルオーダー、ブリッツオーダー、セットオーダー、レガリスピース（四精織り成す清浄の盾など）の印象的なカード',
-  },
-  {
-    label: 'ファーストヴァンガード(FV)',
-    detail:
-      '歴代のファーストヴァンガード（ういんがる・ぶれいぶ、コンロー、クロノ・ドランなど）や先駆時代の思い出',
-  },
-  {
-    label: 'コラボ・外部作品参戦',
-    detail:
-      '刀剣乱舞、バンドリ、シャーマンキング、終末のワルキューレ、ぶいすぽっ！、コロコロなどのコラボタイトル・カード',
-  },
-  {
-    label: 'ファイト中の現象・事故',
-    detail:
-      'Gアシスト、トリガー貫通・6点ヒール、ダメ落ち、ダブクリ、手札事故、先攻3ターン目の殺意などファイト中のドラマ',
-  },
-  {
-    label: 'サプライ・周辺グッズ',
-    detail:
-      '公式スリーブ（ミニサイズ）、プレイマット、デッキホルダー、ダメカン・ファイターズカウンター、ヴァンガ祭グッズ',
-  },
-  {
-    label: 'ショップ大会・大型大会',
-    detail:
-      'カードショップの公認大会（ショップファイト）、大ヴァンガ祭、WGP、トリオファイトでのあるあるや思い出',
-  },
-  {
-    label: 'カード名・漢字・ルビ',
-    detail:
-      '中二病感あふれるカッコいいカード名、読めない難しい漢字のルビ、技名・スキル名のネーミングセンス',
-  },
-  {
-    label: 'コミックス・外伝作品',
-    detail:
-      '伊藤彰先生の漫画版ヴァンガード、外伝（みにヴぁん、ターナバウト、YouthQuakeなど）のキャラやオリジナルユニット',
-  },
-  {
-    label: 'コスト管理・リソース戦術',
-    detail:
-      'カウンターブラスト(CB)、ソウルブラスト(SB)、エネルギーブラスト(EB)、バインドゾーン、ドロップ活用などのリソース戦術',
-  },
-  {
-    label: 'デッキ構築・調整のこだわり',
-    detail:
-      'トリガー配分（前トリガー採用など）、ピン挿しカード、レアリティ統一、プロキシ調整などデッキビルドのこだわり',
-  },
+  { label: '無印〜G期アニメキャラ', detail: '無印〜Gシリーズの登場人物（メイン・サブ・敵役）' },
+  { label: 'overDress〜Divinezキャラ', detail: 'overDress・will+Dress・Divinezの登場人物（運命者・宿命者使い手等）' },
+  { label: '初期〜G期の象徴ユニット', detail: '無印〜G期の代表的なG3・Gユニット・エースカード' },
+  { label: 'Dシリーズ・運命者/宿命者', detail: 'Dシリーズのライドライン主軸・邂逅・運命者・宿命者' },
+  { label: '完全ガード・守護者', detail: '歴代の完全ガード（守護者）ユニットや特殊な守護者' },
+  { label: 'トリガーユニット', detail: '★・治・引・醒・超トリガーのイラストや思い出' },
+  { label: '24クランの個性', detail: '旧24クラン（ロイパラ、かげろう、オラクル、スパイク、バミューダ△等）' },
+  { label: '6大国家の個性', detail: 'ドラゴンエンパイア、ダークステイツ、ブラントゲート、ケテル、ストイケイア、リリカル' },
+  { label: '歴代キーワード能力', detail: 'LB4、双闘、超越、GB、ギフト、オーバードレス、ペルソナ、ディヴァインスキル等' },
+  { label: '環境を席巻したデッキ', detail: '無印・G・Vスタン・Pスタン・Dスタン歴代環境で暴れたデッキタイプ' },
+  { label: 'トラウマ・壊れカード', detail: 'ファイターズルール制限カードや対面して絶望した凶悪カード' },
+  { label: '名セリフ・掛け声', detail: 'アニメのライド口上、ファイト中の決めゼリフや迷言' },
+  { label: 'アニメOP・ED主題歌', detail: '歴代アニメのOP/ED曲、挿入歌、アーティスト' },
+  { label: 'アニメの伝説回・名シーン', detail: '歴代アニメの熱いファイト、衝撃展開、ギャグ・日常回' },
+  { label: '種族・イラスト特徴', detail: 'ドラゴン、ヒューマン、エルフ、エンジェル、ワービースト、マーメイド、武器等' },
+  { label: '惑星クレイの地域・設定', detail: 'クレイの地理、時代背景、ユニット同士の因縁設定' },
+  { label: 'イラストレーター・レアリティ', detail: 'SP、SVR、LSR、DSR、SECなどの高レア・特別イラスト' },
+  { label: '序盤〜中盤の優秀サブカード', detail: 'G1・G2の優秀なアタッカー、ブースター、サーチ・CC/SC要員' },
+  { label: 'オーダーカード', detail: 'ノーマル・ブリッツ・セットオーダー、レガリスピース' },
+  { label: 'ファーストヴァンガード(FV)', detail: '歴代のFV（ういんがる・ぶれいぶ、コンロー、クロノ・ドラン等）' },
+  { label: 'コラボ・外部作品参戦', detail: '刀剣乱舞、バンドリ、シャーマンキング、終末のワルキューレ、ぶいすぽっ！等' },
+  { label: 'ファイト中の現象・事故', detail: 'Gアシスト、6点ヒール、ダメ落ち、ダブクリ、事故、先3殺意' },
+  { label: 'サプライ・周辺グッズ', detail: '公式スリーブ、プレイマット、デッキホルダー、ダメカン、ヴァンガ祭グッズ' },
+  { label: 'ショップ大会・大型大会', detail: 'ショップファイト、大ヴァンガ祭、WGP、トリオファイトあるある' },
+  { label: 'カード名・漢字・ルビ', detail: '中二病感あふれるカッコいいカード名、難読漢字、技名' },
+  { label: 'コミックス・外伝作品', detail: '伊藤彰先生漫画版、みにヴぁん、ターナバウト、YouthQuake等' },
+  { label: 'コスト管理・リソース戦術', detail: 'CB、SB、EB、バインド、ドロップ活用などのリソース戦術' },
+  { label: 'デッキ構築・調整のこだわり', detail: 'トリガー配分、ピン挿し、レアリティ統一、プロキシ調整等' },
 ];
 
-// 16種類の質問切り込みパターン
-const QUESTION_PATTERNS: string[] = [
-  '最も王道・代表的なもの（「〜といえば？」）',
-  '一番カッコいい・憧れるもの（「一番カッコいい〜といえば？」）',
-  'イラストが最高・美しいと思うもの（「イラストが神すぎる〜といえば？」）',
-  '一番強い・環境で暴れたと思うもの（「歴代最強クラスの〜といえば？」）',
-  '一番印象に残っている名シーン・思い出（「一番記憶に残っている〜といえば？」）',
-  '初心者にまずおすすめしたいもの（「初心者に勧めるならこの〜といえば？」）',
-  '名前・ネーミングセンスが最高なもの（「名前が一番カッコいい〜といえば？」）',
-  '一番トラウマ・相手にしたくないもの（「一番対面したくない〜といえば？」）',
-  '実は隠れた名カード・通好みなもの（「通が好む渋い〜といえば？」）',
-  '一番かわいい・癒やされるもの（「一番かわいい〜といえば？」）',
-  'アニメでの活躍が一番熱かったもの（「アニメで一番アツかった〜といえば？」）',
-  '一番お世話になった・愛用した思い出のもの（「一番お世話になった〜といえば？」）',
-  '設定や世界観が面白い・深いもの（「設定が魅力的な〜といえば？」）',
-  '逆転劇・ドラマが生まれやすいもの（「一番ドラマを生む〜といえば？」）',
-  '1枚は持っておきたい・憧れの象徴（「ファイターなら憧れる〜といえば？」）',
-  '特徴・クセが一番強いもの（「一番クセが強い〜といえば？」）',
-];
+// 配列をシャッフルして指定個数取り出すヘルパー
+function pickRandomItems<T>(arr: T[], count: number): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy.slice(0, count);
+}
 
-async function callGeminiJson(
+async function callGeminiBatch(
   apiKey: string,
   prompt: string
-): Promise<Record<string, string>> {
+): Promise<TopicResult[]> {
   const models = ['gemini-3.5-flash', 'gemini-3.6-flash'];
   let lastError = 'API呼び出しに失敗しました';
 
@@ -206,21 +88,20 @@ async function callGeminiJson(
       apiKey
     )}`;
 
-    // 1回目：思考オフ（thinkingBudget: 0）で最速生成を試行
+    // トークンを多めに確保しつつ思考オフ（thinkingBudget: 0）で一括高速生成
     let response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
-          temperature: 1.0,
-          maxOutputTokens: 140,
+          temperature: 1.05,
+          maxOutputTokens: 1200,
           thinkingConfig: { thinkingBudget: 0 },
         },
       }),
     });
 
-    // 万が一 thinkingConfig が 400 エラーになった場合は thinkingConfig なしで即再送
     if (response.status === 400) {
       response = await fetch(url, {
         method: 'POST',
@@ -228,8 +109,8 @@ async function callGeminiJson(
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: {
-            temperature: 1.0,
-            maxOutputTokens: 140,
+            temperature: 1.05,
+            maxOutputTokens: 1200,
           },
         }),
       });
@@ -248,88 +129,44 @@ async function callGeminiJson(
     const rawText =
       data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
 
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      throw new Error('AIの返答からJSONを解析できませんでした');
+    // JSON配列 [...] を抽出
+    const arrayMatch = rawText.match(/\[[\s\S]*\]/);
+    if (!arrayMatch) {
+      throw new Error('AIの返答から問題リストを解析できませんでした');
     }
-    return JSON.parse(jsonMatch[0]) as Record<string, string>;
+
+    const parsed = JSON.parse(arrayMatch[0]) as TopicResult[];
+    return parsed.filter((item) => item && typeof item.topic === 'string' && item.topic.trim());
   }
 
   throw new Error(lastError);
 }
 
-// 通常AIの実生成ロジック
-async function fetchNormalTopicFromApi(
+// 通常AIのバッチ生成
+async function fetchNormalBatch(
   apiKey: string,
   excludeTopic = ''
-): Promise<TopicResult> {
-  const genres = [
-    '食べ物・グルメ・スイーツ',
-    '学校・青春・学生生活',
-    'アニメ・マンガ・ゲーム全般',
-    '季節のイベント・旅行・休日',
-    'コンビニ・スーパー・日用品',
-    'スポーツ・部活・運動会',
-    '動物・生き物・自然',
-    '職業・アルバイト・大人の日常',
-  ];
-  const genre = genres[Math.floor(Math.random() * genres.length)];
+): Promise<TopicResult[]> {
+  const prompt = `パーティーゲーム「全員一致ゲーム」のお題を${BATCH_SIZE}個まとめて作成してください。
+ジャンルは女性声優・アニメ・カードファイト!!ヴァンガード・ゲーム・一般常識などバラバラに散らすこと。
+条件:
+- すべて「〜といえば？」で終わる15〜40文字の疑問文。
+- 「${excludeTopic}」とは被らないこと。
+- 以下のJSON配列のみを出力（解説文禁止）:
+[{"topic":"お題1","trendUsed":"ジャンル名"},{"topic":"お題2","trendUsed":"ジャンル名"}]`;
 
-  const prompt = `パーティーゲーム「全員一致ゲーム」のお題を1つ作成。
-ジャンル:${genre}
-条件:「〜といえば？」で終わる15〜30文字の疑問文。「${excludeTopic}」は除外。
-JSONのみ出力:{"topic":"お題","trendUsed":"${genre}"}`;
-
-  const parsed = await callGeminiJson(apiKey, prompt);
-  return {
-    topic: parsed.topic || 'おにぎりの定番の具といえば？',
-    trendUsed: parsed.trendUsed || genre,
-  };
+  return await callGeminiBatch(apiKey, prompt);
 }
 
-// 裏側で次の通常AIお題を1問先読みしておく
-function triggerNormalPrefetch(apiKey: string, excludeTopic: string) {
-  if (isPrefetchingNormal || cachedNormalTopic) return;
-  isPrefetchingNormal = true;
-  fetchNormalTopicFromApi(apiKey, excludeTopic)
-    .then((res) => {
-      cachedNormalTopic = res;
-    })
-    .catch(() => {
-      // 先読み失敗時は無視（次回ボタン押下時に通常取得）
-    })
-    .finally(() => {
-      isPrefetchingNormal = false;
-    });
-}
-
-// 通常のAIお題生成（キャッシュがあれば即返却＆裏で次を先読み）
-export async function generateTrendTopic(
+// ヴァンガードAIのバッチ生成（12個の異なる切り口で一括作成）
+async function fetchVanguardBatch(
   apiKey: string,
   excludeTopic = ''
-): Promise<TopicResult> {
-  if (cachedNormalTopic && cachedNormalTopic.topic !== excludeTopic) {
-    const hit = cachedNormalTopic;
-    cachedNormalTopic = null;
-    triggerNormalPrefetch(apiKey, hit.topic);
-    return hit;
-  }
-
-  cachedNormalTopic = null;
-  const result = await fetchNormalTopicFromApi(apiKey, excludeTopic);
-  triggerNormalPrefetch(apiKey, result.topic);
-  return result;
-}
-
-// ヴァンガードAIの実生成ロジック
-async function fetchVanguardTopicFromApi(
-  apiKey: string,
-  excludeTopic = ''
-): Promise<TopicResult> {
-  const angle =
-    VANGUARD_ANGLES[Math.floor(Math.random() * VANGUARD_ANGLES.length)];
-  const pattern =
-    QUESTION_PATTERNS[Math.floor(Math.random() * QUESTION_PATTERNS.length)];
+): Promise<TopicResult[]> {
+  const selectedAngles = pickRandomItems(VANGUARD_ANGLES, BATCH_SIZE);
+  const angleListText = selectedAngles
+    .map((a, idx) => `${idx + 1}. VG・${a.label}（${a.detail}）`)
+    .join('\n');
 
   const history = getVanguardHistory();
   const excludeList = Array.from(
@@ -339,57 +176,104 @@ async function fetchVanguardTopicFromApi(
   const excludeText =
     excludeList.length > 0 ? excludeList.join(' / ') : 'なし';
 
-  const prompt = `「カードファイト!! ヴァンガード」の全員一致ゲームのお題を1つ作成。
-切り口:${angle.label}（${angle.detail}）
-質問の型:${pattern}
-ルール:
-- 「〜といえば？」で終わる15〜38文字の日本語疑問文。
-- コア・マイナーネタ歓迎。フリップに単語・カード名・キャラ名・用語等を1つ書ける質問にする。
-- 既出と重複禁止:[${excludeText}]
-JSONのみ出力:{"topic":"お題","trendUsed":"VG・${angle.label}"}`;
+  const prompt = `「カードファイト!! ヴァンガード」の全員一致ゲーム用のお題を、以下の${BATCH_SIZE}個の切り口それぞれについて1問ずつ（計${BATCH_SIZE}問）作成してください。
 
-  const parsed = await callGeminiJson(apiKey, prompt);
-  const generatedTopic =
-    parsed.topic || 'ロイヤルパラディンの代表的なグレード3といえば？';
+【今回の${BATCH_SIZE}個の切り口】
+${angleListText}
 
-  saveVanguardHistory(generatedTopic);
+【作成ルール】
+- すべて「〜といえば？」で終わる15〜38文字の日本語疑問文にすること。
+- 王道からコア・マイナーネタ、具体的なシチュエーションまで切り込み方をバラバラにする（「一番カッコいい〜」「イラストが神な〜」「トラウマな〜」「通好みな〜」「初心者に勧めたい〜」など多様に）。
+- プレイヤーがフリップに具体的な「カード名・キャラ名・クラン/国家名・能力名・用語・シチュエーション」を1つ書ける質問にすること。
+- 既出リストと重複禁止: [${excludeText}]
+- 必ず以下のJSON配列のみを出力（マークダウンや解説文は一切不要）:
+[{"topic":"お題1","trendUsed":"VG・切り口名"},{"topic":"お題2","trendUsed":"VG・切り口名"}]`;
 
-  return {
-    topic: generatedTopic,
-    trendUsed: parsed.trendUsed || `VG・${angle.label}`,
-  };
+  const results = await callGeminiBatch(apiKey, prompt);
+  saveVanguardHistoryBatch(results.map((r) => r.topic));
+  return results;
 }
 
-// 裏側で次のヴァンガードお題を1問先読みしておく
-function triggerVanguardPrefetch(apiKey: string, excludeTopic: string) {
-  if (isPrefetchingVanguard || cachedVanguardTopic) return;
-  isPrefetchingVanguard = true;
-  fetchVanguardTopicFromApi(apiKey, excludeTopic)
-    .then((res) => {
-      cachedVanguardTopic = res;
+// 裏側でのバックグラウンド補充（通常AI）
+function refillNormalInBackground(apiKey: string, excludeTopic = '') {
+  if (!apiKey || isFetchingNormal || normalPool.length > REFILL_THRESHOLD) return;
+  isFetchingNormal = true;
+  fetchNormalBatch(apiKey, excludeTopic)
+    .then((items) => {
+      normalPool.push(...items);
     })
     .catch(() => {
-      // 先読み失敗時は無視
+      // バックグラウンド補充失敗時は無視
     })
     .finally(() => {
-      isPrefetchingVanguard = false;
+      isFetchingNormal = false;
     });
 }
 
-// ヴァンガードオンリーAIお題生成（キャッシュがあれば即返却＆裏で次を先読み）
+// 裏側でのバックグラウンド補充（ヴァンガードAI）
+function refillVanguardInBackground(apiKey: string, excludeTopic = '') {
+  if (!apiKey || isFetchingVanguard || vanguardPool.length > REFILL_THRESHOLD) return;
+  isFetchingVanguard = true;
+  fetchVanguardBatch(apiKey, excludeTopic)
+    .then((items) => {
+      vanguardPool.push(...items);
+    })
+    .catch(() => {
+      // バックグラウンド補充失敗時は無視
+    })
+    .finally(() => {
+      isFetchingVanguard = false;
+    });
+}
+
+// ★ ホストが部屋に入った瞬間に呼び出して、1問目から待ち時間ゼロにする事前ウォームアップ
+export function warmupTopicPools(apiKey: string): void {
+  const cleaned = apiKey.trim();
+  if (!cleaned) return;
+  refillVanguardInBackground(cleaned);
+  refillNormalInBackground(cleaned);
+}
+
+// 通常のAIお題取得（プールから即取り出し＋残少なら裏で補充）
+export async function generateTrendTopic(
+  apiKey: string,
+  excludeTopic = ''
+): Promise<TopicResult> {
+  while (normalPool.length > 0) {
+    const next = normalPool.shift()!;
+    if (next.topic !== excludeTopic) {
+      refillNormalInBackground(apiKey, next.topic);
+      return next;
+    }
+  }
+
+  const batch = await fetchNormalBatch(apiKey, excludeTopic);
+  const first = batch.shift() || {
+    topic: 'おにぎりの定番の具といえば？',
+    trendUsed: '食べ物・グルメ',
+  };
+  normalPool.push(...batch);
+  return first;
+}
+
+// ヴァンガードオンリーAIお題取得（プールから即取り出し＋残少なら裏で補充）
 export async function generateVanguardTopic(
   apiKey: string,
   excludeTopic = ''
 ): Promise<TopicResult> {
-  if (cachedVanguardTopic && cachedVanguardTopic.topic !== excludeTopic) {
-    const hit = cachedVanguardTopic;
-    cachedVanguardTopic = null;
-    triggerVanguardPrefetch(apiKey, hit.topic);
-    return hit;
+  while (vanguardPool.length > 0) {
+    const next = vanguardPool.shift()!;
+    if (next.topic !== excludeTopic) {
+      refillVanguardInBackground(apiKey, next.topic);
+      return next;
+    }
   }
 
-  cachedVanguardTopic = null;
-  const result = await fetchVanguardTopicFromApi(apiKey, excludeTopic);
-  triggerVanguardPrefetch(apiKey, result.topic);
-  return result;
+  const batch = await fetchVanguardBatch(apiKey, excludeTopic);
+  const first = batch.shift() || {
+    topic: 'ロイヤルパラディンの代表的なグレード3といえば？',
+    trendUsed: 'VG・初期〜G期の象徴ユニット',
+  };
+  vanguardPool.push(...batch);
+  return first;
 }
