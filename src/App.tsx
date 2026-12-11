@@ -8,9 +8,10 @@ import {
   onDisconnect,
   runTransaction,
 } from 'firebase/database';
+
 import { db } from './firebase';
 import { FlipCanvas } from './components/FlipCanvas';
-import { generateTrendTopic } from './utils/aiTopic';
+import { generateTrendTopic, generateVanguardTopic } from './utils/aiTopic';
 
 type AnswerData = {
   name: string;
@@ -40,7 +41,7 @@ type RoomData = {
 type DraftTopic = {
   topic: string;
   trendHint: string;
-  source: 'preset' | 'ai';
+  source: 'preset' | 'ai' | 'vanguard-ai';
 };
 
 const PRESET_TOPICS = [
@@ -430,6 +431,37 @@ function App() {
     }
   };
 
+  const handleRollVanguardAiTopic = async () => {
+    if (!isHost || isGeneratingTopic) return;
+    if (!geminiKey) {
+      setIsEditingApiKey(true);
+      setIsEditingTopic(false);
+      return;
+    }
+
+    setSelectingState(true);
+    setIsGeneratingTopic(true);
+    setIsEditingTopic(false);
+    try {
+      const currentExclude = draftTopic?.topic || roomData.topic;
+      const { topic: aiTopic, trendUsed } = await generateVanguardTopic(
+        geminiKey,
+        currentExclude
+      );
+      setDraftTopic({
+        topic: aiTopic,
+        trendHint: trendUsed,
+        source: 'vanguard-ai',
+      });
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'エラーが発生しました';
+      alert(`AIお題生成に失敗しました：\n${msg}\n\nAPIキーが正しいか確認してください。`);
+      setIsEditingApiKey(true);
+    } finally {
+      setIsGeneratingTopic(false);
+    }
+  };
+
   const handleCancelDraft = () => {
     setDraftTopic(null);
     if (roomData.phase === 'answering') {
@@ -439,7 +471,10 @@ function App() {
 
   const handleConfirmDraftTopic = () => {
     if (!draftTopic || !isHost) return;
-    const hintToSave = draftTopic.source === 'ai' ? draftTopic.trendHint : '';
+    const hintToSave =
+      draftTopic.source === 'ai' || draftTopic.source === 'vanguard-ai'
+        ? draftTopic.trendHint
+        : '';
     const nextAttempt =
       roomData.phase === 'cleared' || roomData.phase === 'trio'
         ? 1
@@ -1081,6 +1116,42 @@ function App() {
               </button>
 
               <button
+                onClick={handleRollAiTopic}
+                disabled={isGeneratingTopic}
+                style={{
+                  padding: '0.5rem 0.875rem',
+                  fontSize: '0.75rem',
+                  fontWeight: 'bold',
+                  background: 'linear-gradient(135deg, #7c3aed 0%, #2563eb 100%)',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '0.5rem',
+                  cursor: isGeneratingTopic ? 'wait' : 'pointer',
+                  boxShadow: '0 0.125rem 0.5rem rgba(124, 58, 237, 0.4)',
+                }}
+              >
+                {isGeneratingTopic ? '⏳ 候補を生成中...' : '✨ AIお題候補を引く'}
+              </button>
+
+              <button
+                onClick={handleRollVanguardAiTopic}
+                disabled={isGeneratingTopic}
+                style={{
+                  padding: '0.5rem 0.875rem',
+                  fontSize: '0.75rem',
+                  fontWeight: 'bold',
+                  background: 'linear-gradient(135deg, #dc2626 0%, #d97706 100%)',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '0.5rem',
+                  cursor: isGeneratingTopic ? 'wait' : 'pointer',
+                  boxShadow: '0 0.125rem 0.5rem rgba(220, 38, 38, 0.4)',
+                }}
+              >
+                {isGeneratingTopic ? '⏳ 候補を生成中...' : '🃏 ヴァンガードオンリーAIお題候補を引く'}
+              </button>
+
+              <button
                 onClick={() => {
                   const nextOpen = !isEditingTopic;
                   setIsEditingTopic(nextOpen);
@@ -1207,7 +1278,11 @@ function App() {
                 <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center', flexWrap: 'wrap' }}>
                   <button
                     onClick={
-                      draftTopic.source === 'ai' ? handleRollAiTopic : handleRollPresetTopic
+                      draftTopic.source === 'vanguard-ai'
+                        ? handleRollVanguardAiTopic
+                        : draftTopic.source === 'ai'
+                        ? handleRollAiTopic
+                        : handleRollPresetTopic
                     }
                     disabled={isGeneratingTopic}
                     style={{
