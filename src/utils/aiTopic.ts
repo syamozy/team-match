@@ -185,51 +185,15 @@ const QUESTION_PATTERNS: string[] = [
   '特徴・クセが一番強いもの（「一番クセが強い〜といえば？」）',
 ];
 
-// そのAPIキーで利用可能なFlash系モデルを自動取得するヘルパー
-async function discoverAvailableFlashModels(apiKey: string): Promise<string[]> {
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
-        apiKey
-      )}`
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    const models = (data?.models || []) as Array<{
-      name?: string;
-      supportedGenerationMethods?: string[];
-    }>;
-
-    return models
-      .filter(
-        (m) =>
-          m.name &&
-          m.supportedGenerationMethods?.includes('generateContent') &&
-          m.name.toLowerCase().includes('flash')
-      )
-      .map((m) => m.name!.replace(/^models\//, ''));
-  } catch {
-    return [];
-  }
-}
-
 async function callGeminiJson(
   apiKey: string,
   prompt: string
 ): Promise<Record<string, string>> {
-  // まず 3.5-flash を優先し、ダメなら自動取得した有効モデルへフォールバック
-  const initialCandidates = [
-    'gemini-3.5-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-3-flash-preview',
-    'gemini-3-flash',
-    'gemini-2.5-flash',
-    'gemini-2.0-flash',
-  ];
-
+  // gemini-3.5-flash 固定（万が一旧ID終了で404になった場合のみ現行後継の gemini-3.6-flash を1回試行）
+  const models = ['gemini-3.5-flash', 'gemini-3.6-flash'];
   let lastError = 'API呼び出しに失敗しました';
 
-  const tryGenerate = async (model: string) => {
+  for (const model of models) {
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
         apiKey
@@ -249,9 +213,8 @@ async function callGeminiJson(
     if (!response.ok) {
       const errText = await response.text();
       lastError = `API Error (${response.status}): ${errText}`;
-      // 404（モデル名不一致）または400の一部は別モデルへフォールバック
       if (response.status === 404) {
-        return null;
+        continue;
       }
       throw new Error(lastError);
     }
@@ -265,19 +228,6 @@ async function callGeminiJson(
       throw new Error('AIの返答からJSONを解析できませんでした');
     }
     return JSON.parse(jsonMatch[0]) as Record<string, string>;
-  };
-
-  for (const model of initialCandidates) {
-    const result = await tryGenerate(model);
-    if (result) return result;
-  }
-
-  // 全候補が404だった場合、APIキーが持つ実際の有効モデル一覧を自動取得して再試行
-  const discovered = await discoverAvailableFlashModels(apiKey);
-  for (const model of discovered) {
-    if (initialCandidates.includes(model)) continue;
-    const result = await tryGenerate(model);
-    if (result) return result;
   }
 
   throw new Error(lastError);
