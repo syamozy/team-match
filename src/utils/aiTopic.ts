@@ -116,3 +116,64 @@ ${pickedTheme}
     trendUsed: shortLabel,
   };
 }
+
+export async function generateVanguardTopic(
+  apiKey: string,
+  excludeTopic = ''
+): Promise<{ topic: string; trendUsed: string }> {
+  const categories = [
+    '歴代アニメ主人公・主要キャラ（先導アイチ、櫂トシキ、新導クロノ、近導ユウユ、明導アキナなど）',
+    '代表的なユニット・切り札（ブラスター・ブレード、ドラゴニック・オーバーロード、クロノジェット・ドラゴン、ヴェルリーナ、レザエルなど）',
+    'クラン・国家（ロイヤルパラディン、かげろう、ケテルサンクチュアリ、ドラゴンエンパイア、ダークステイツなど）',
+    'アニメの名セリフ・掛け声・ファイト中の用語（スタンドアップ・ヴァンガード！、トリガーチェック、ライドなど）',
+    'ファイターあるある・大会やショップでの定番（スリーブ構成、ダメ落ち、ヒールトリガー、先攻・後攻など）',
+  ];
+  const selectedCategory =
+    categories[Math.floor(Math.random() * categories.length)];
+
+  const prompt = `あなたはパーティーゲーム「全員一致ゲーム」の出題AIです。
+「カードファイト!! ヴァンガード」のプレイヤー同士で遊んだときに、答えが割れつつも「それだ！」と盛り上がるお題を1つだけ作成してください。
+
+【今回の切り口】
+${selectedCategory}
+
+【ルール】
+- 必ず「〜といえば？」で終わる短い疑問文（15〜30文字程度）にすること。
+- ヴァンガードの知識がある人なら誰でもパッと思いつく定番要素を含めること（マニアックすぎるマイナーカードは避ける）。
+- 除外お題: 「${excludeTopic}」とは別の内容にすること。
+- 出力は必ず以下のJSON形式のみとし、余計な解説やマークダウンは付けないこと。
+{"topic": "お題の文章", "trendUsed": "ヴァンガード（短いカテゴリ名）"}`;
+
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+      apiKey
+    )}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 1.0,
+          responseMimeType: 'application/json',
+        },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`API Error (${response.status}): ${errText}`);
+  }
+
+  const data = await response.json();
+  const rawText =
+    data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+  const cleaned = rawText.replace(/^```json\s*|```$/g, '').trim();
+  const parsed = JSON.parse(cleaned);
+
+  return {
+    topic: parsed.topic || 'ブラスター・ブレードの使い手といえば？',
+    trendUsed: parsed.trendUsed || 'ヴァンガードオンリー',
+  };
+}
