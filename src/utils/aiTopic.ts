@@ -1,6 +1,15 @@
 const VANGUARD_HISTORY_KEY = 'vg_topic_history_v1';
 const MAX_HISTORY_COUNT = 25;
 
+type TopicResult = { topic: string; trendUsed: string };
+
+// 裏側で先読みしておくキャッシュ（待ち時間ゼロ表示用）
+let cachedNormalTopic: TopicResult | null = null;
+let isPrefetchingNormal = false;
+
+let cachedVanguardTopic: TopicResult | null = null;
+let isPrefetchingVanguard = false;
+
 // 直近のヴァンガードお題履歴を取得・保存するヘルパー
 function getVanguardHistory(): string[] {
   try {
@@ -165,7 +174,7 @@ const VANGUARD_ANGLES: { label: string; detail: string }[] = [
   },
 ];
 
-// 16種類の質問切り込みパターン（毎回異なる角度の質問を作るため）
+// 16種類の質問切り込みパターン
 const QUESTION_PATTERNS: string[] = [
   '最も王道・代表的なもの（「〜といえば？」）',
   '一番カッコいい・憧れるもの（「一番カッコいい〜といえば？」）',
@@ -189,26 +198,42 @@ async function callGeminiJson(
   apiKey: string,
   prompt: string
 ): Promise<Record<string, string>> {
-  // gemini-3.5-flash 固定（万が一旧ID終了で404になった場合のみ現行後継の gemini-3.6-flash を1回試行）
   const models = ['gemini-3.5-flash', 'gemini-3.6-flash'];
   let lastError = 'API呼び出しに失敗しました';
 
   for (const model of models) {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-        apiKey
-      )}`,
-      {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+      apiKey
+    )}`;
+
+    // 1回目：思考オフ（thinkingBudget: 0）で最速生成を試行
+    let response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 1.0,
+          maxOutputTokens: 140,
+          thinkingConfig: { thinkingBudget: 0 },
+        },
+      }),
+    });
+
+    // 万が一 thinkingConfig が 400 エラーになった場合は thinkingConfig なしで即再送
+    if (response.status === 400) {
+      response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: {
             temperature: 1.0,
+            maxOutputTokens: 140,
           },
         }),
-      }
-    );
+      });
+    }
 
     if (!response.ok) {
       const errText = await response.text();
@@ -233,11 +258,11 @@ async function callGeminiJson(
   throw new Error(lastError);
 }
 
-// 通常のAIお題生成
-export async function generateTrendTopic(
+// 通常AIの実生成ロジック
+async function fetchNormalTopicFromApi(
   apiKey: string,
   excludeTopic = ''
-): Promise<{ topic: string; trendUsed: string }> {
+): Promise<TopicResult> {
   const genres = [
     '食べ物・グルメ・スイーツ',
     '学校・青春・学生生活',
@@ -250,18 +275,10 @@ export async function generateTrendTopic(
   ];
   const genre = genres[Math.floor(Math.random() * genres.length)];
 
-  const prompt = `あなたはパーティーゲーム「全員一致ゲーム」の出題AIです。
-プレイヤー全員が「せーの！」でフリップに答えを書いて一致を目指す、盛り上がるお題を1つだけ作成してください。
-
-【今回のジャンル】
-${genre}
-
-【ルール】
-- 必ず「〜といえば？」で終わる短い疑問文（15〜32文字程度）にすること。
-- 答えが1通りに絞られすぎず、かといってバラバラになりすぎない絶妙なラインにすること。
-- 除外お題: 「${excludeTopic}」とは別のお題にすること。
-- 出力は必ず以下のJSON形式のみとし、余計な文章は一切含めないこと。
-{"topic": "お題の文章", "trendUsed": "${genre}"}`;
+  const prompt = `パーティーゲーム「全員一致ゲーム」のお題を1つ作成。
+ジャンル:${genre}
+条件:「〜といえば？」で終わる15〜30文字の疑問文。「${excludeTopic}」は除外。
+JSONのみ出力:{"topic":"お題","trendUsed":"${genre}"}`;
 
   const parsed = await callGeminiJson(apiKey, prompt);
   return {
@@ -270,11 +287,45 @@ ${genre}
   };
 }
 
-// ヴァンガードオンリーAIお題生成（28切り口 × 16質問パターン × 履歴除外）
-export async function generateVanguardTopic(
+// 裏側で次の通常AIお題を1問先読みしておく
+function triggerNormalPrefetch(apiKey: string, excludeTopic: string) {
+  if (isPrefetchingNormal || cachedNormalTopic) return;
+  isPrefetchingNormal = true;
+  fetchNormalTopicFromApi(apiKey, excludeTopic)
+    .then((res) => {
+      cachedNormalTopic = res;
+    })
+    .catch(() => {
+      // 先読み失敗時は無視（次回ボタン押下時に通常取得）
+    })
+    .finally(() => {
+      isPrefetchingNormal = false;
+    });
+}
+
+// 通常のAIお題生成（キャッシュがあれば即返却＆裏で次を先読み）
+export async function generateTrendTopic(
   apiKey: string,
   excludeTopic = ''
-): Promise<{ topic: string; trendUsed: string }> {
+): Promise<TopicResult> {
+  if (cachedNormalTopic && cachedNormalTopic.topic !== excludeTopic) {
+    const hit = cachedNormalTopic;
+    cachedNormalTopic = null;
+    triggerNormalPrefetch(apiKey, hit.topic);
+    return hit;
+  }
+
+  cachedNormalTopic = null;
+  const result = await fetchNormalTopicFromApi(apiKey, excludeTopic);
+  triggerNormalPrefetch(apiKey, result.topic);
+  return result;
+}
+
+// ヴァンガードAIの実生成ロジック
+async function fetchVanguardTopicFromApi(
+  apiKey: string,
+  excludeTopic = ''
+): Promise<TopicResult> {
   const angle =
     VANGUARD_ANGLES[Math.floor(Math.random() * VANGUARD_ANGLES.length)];
   const pattern =
@@ -286,32 +337,16 @@ export async function generateVanguardTopic(
   ).slice(0, MAX_HISTORY_COUNT);
 
   const excludeText =
-    excludeList.length > 0
-      ? excludeList.map((t, i) => `${i + 1}. ${t}`).join('\n')
-      : 'なし';
+    excludeList.length > 0 ? excludeList.join(' / ') : 'なし';
 
-  const prompt = `あなたは「カードファイト!! ヴァンガード」ガチ勢＆ファン向けのパーティーゲーム「全員一致ゲーム」の出題AIです。
-ヴァンガードプレイヤー同士が「わかる！」「いやこっちだろ！」と盛り上がれるお題を1つだけ作成してください。
-
-【今回のテーマ切り口】
-・カテゴリ: ${angle.label}
-・詳細範囲: ${angle.detail}
-
-【今回の質問の切り込み方】
-・${pattern}
-
-【作成ルール】
-1. 必ず「〜といえば？」で終わる日本語の疑問文（15〜38文字程度）にすること。
-2. 王道ネタだけでなく、ヴァンガード好きならニヤリとするコア・マイナー寄りの切り口や具体的なシチュエーションも積極的に歓迎します（ただし答えが存在しない架空の前提はNG）。
-3. プレイヤーがフリップに具体的な「カード名・キャラ名・クラン/国家名・能力名・用語・シチュエーション」を1つ書ける質問にすること。
-4. 以下の「過去に出題済みのお題リスト」と内容や質問パターンが被らない、全く新しい切り口のお題にすること。
-
-【過去に出題済みのお題リスト（重複禁止）】
-${excludeText}
-
-【出力形式】
-必ず以下のJSON形式のみを出力し、マークダウン記号や解説文は一切付けないこと。
-{"topic": "生成したお題の文章", "trendUsed": "VG・${angle.label}"}`;
+  const prompt = `「カードファイト!! ヴァンガード」の全員一致ゲームのお題を1つ作成。
+切り口:${angle.label}（${angle.detail}）
+質問の型:${pattern}
+ルール:
+- 「〜といえば？」で終わる15〜38文字の日本語疑問文。
+- コア・マイナーネタ歓迎。フリップに単語・カード名・キャラ名・用語等を1つ書ける質問にする。
+- 既出と重複禁止:[${excludeText}]
+JSONのみ出力:{"topic":"お題","trendUsed":"VG・${angle.label}"}`;
 
   const parsed = await callGeminiJson(apiKey, prompt);
   const generatedTopic =
@@ -323,4 +358,38 @@ ${excludeText}
     topic: generatedTopic,
     trendUsed: parsed.trendUsed || `VG・${angle.label}`,
   };
+}
+
+// 裏側で次のヴァンガードお題を1問先読みしておく
+function triggerVanguardPrefetch(apiKey: string, excludeTopic: string) {
+  if (isPrefetchingVanguard || cachedVanguardTopic) return;
+  isPrefetchingVanguard = true;
+  fetchVanguardTopicFromApi(apiKey, excludeTopic)
+    .then((res) => {
+      cachedVanguardTopic = res;
+    })
+    .catch(() => {
+      // 先読み失敗時は無視
+    })
+    .finally(() => {
+      isPrefetchingVanguard = false;
+    });
+}
+
+// ヴァンガードオンリーAIお題生成（キャッシュがあれば即返却＆裏で次を先読み）
+export async function generateVanguardTopic(
+  apiKey: string,
+  excludeTopic = ''
+): Promise<TopicResult> {
+  if (cachedVanguardTopic && cachedVanguardTopic.topic !== excludeTopic) {
+    const hit = cachedVanguardTopic;
+    cachedVanguardTopic = null;
+    triggerVanguardPrefetch(apiKey, hit.topic);
+    return hit;
+  }
+
+  cachedVanguardTopic = null;
+  const result = await fetchVanguardTopicFromApi(apiKey, excludeTopic);
+  triggerVanguardPrefetch(apiKey, result.topic);
+  return result;
 }
