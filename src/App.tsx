@@ -279,7 +279,7 @@ function App() {
             />
 
             <label style={{ fontSize: '13px', fontWeight: 'bold', color: '#334155' }}>
-              部屋の合言葉（最初に作った人がホストになります）
+              部屋の合言葉
             </label>
             <div style={{ display: 'flex', gap: '8px', marginTop: '4px', marginBottom: '20px' }}>
               <input
@@ -330,7 +330,7 @@ function App() {
                 cursor: 'pointer',
               }}
             >
-              部屋に入る！
+              部屋に入る
             </button>
           </form>
         </div>
