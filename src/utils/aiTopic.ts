@@ -1,17 +1,7 @@
 const VANGUARD_HISTORY_KEY = 'vg_topic_history_v1';
-const MAX_HISTORY_COUNT = 30;
-const BATCH_SIZE = 12; // 1回のAPI呼び出しで一括生成する問題数
-const REFILL_THRESHOLD = 3; // 残りストックがこの数以下になったら裏で自動補充
+const MAX_HISTORY_COUNT = 25;
 
-type TopicResult = { topic: string; trendUsed: string };
-
-// メモリ上のストックプール（即出し用）
-let normalPool: TopicResult[] = [];
-let isFetchingNormal = false;
-
-let vanguardPool: TopicResult[] = [];
-let isFetchingVanguard = false;
-
+// 直近のヴァンガードお題履歴を取得・保存するヘルパー
 function getVanguardHistory(): string[] {
   try {
     const raw = localStorage.getItem(VANGUARD_HISTORY_KEY);
@@ -21,100 +11,209 @@ function getVanguardHistory(): string[] {
   }
 }
 
-function saveVanguardHistoryBatch(newTopics: string[]): void {
+function saveVanguardHistory(newTopic: string): void {
   try {
-    const current = getVanguardHistory();
-    const merged = Array.from(new Set([...newTopics, ...current])).slice(
-      0,
-      MAX_HISTORY_COUNT
-    );
-    localStorage.setItem(VANGUARD_HISTORY_KEY, JSON.stringify(merged));
+    const current = getVanguardHistory().filter((t) => t !== newTopic);
+    const updated = [newTopic, ...current].slice(0, MAX_HISTORY_COUNT);
+    localStorage.setItem(VANGUARD_HISTORY_KEY, JSON.stringify(updated));
   } catch {
     // ストレージ制限時は無視
   }
 }
 
-// 28種類の細分化された切り口
+// 28種類の細分化された切り口（王道〜マイナー・コア層向けまで網羅）
 const VANGUARD_ANGLES: { label: string; detail: string }[] = [
-  { label: '無印〜G期アニメキャラ', detail: '無印〜Gシリーズの登場人物（メイン・サブ・敵役）' },
-  { label: 'overDress〜Divinezキャラ', detail: 'overDress・will+Dress・Divinezの登場人物（運命者・宿命者使い手等）' },
-  { label: '初期〜G期の象徴ユニット', detail: '無印〜G期の代表的なG3・Gユニット・エースカード' },
-  { label: 'Dシリーズ・運命者/宿命者', detail: 'Dシリーズのライドライン主軸・邂逅・運命者・宿命者' },
-  { label: '完全ガード・守護者', detail: '歴代の完全ガード（守護者）ユニットや特殊な守護者' },
-  { label: 'トリガーユニット', detail: '★・治・引・醒・超トリガーのイラストや思い出' },
-  { label: '24クランの個性', detail: '旧24クラン（ロイパラ、かげろう、オラクル、スパイク、バミューダ△等）' },
-  { label: '6大国家の個性', detail: 'ドラゴンエンパイア、ダークステイツ、ブラントゲート、ケテル、ストイケイア、リリカル' },
-  { label: '歴代キーワード能力', detail: 'LB4、双闘、超越、GB、ギフト、オーバードレス、ペルソナ、ディヴァインスキル等' },
-  { label: '環境を席巻したデッキ', detail: '無印・G・Vスタン・Pスタン・Dスタン歴代環境で暴れたデッキタイプ' },
-  { label: 'トラウマ・壊れカード', detail: 'ファイターズルール制限カードや対面して絶望した凶悪カード' },
-  { label: '名セリフ・掛け声', detail: 'アニメのライド口上、ファイト中の決めゼリフや迷言' },
-  { label: 'アニメOP・ED主題歌', detail: '歴代アニメのOP/ED曲、挿入歌、アーティスト' },
-  { label: 'アニメの伝説回・名シーン', detail: '歴代アニメの熱いファイト、衝撃展開、ギャグ・日常回' },
-  { label: '種族・イラスト特徴', detail: 'ドラゴン、ヒューマン、エルフ、エンジェル、ワービースト、マーメイド、武器等' },
-  { label: '惑星クレイの地域・設定', detail: 'クレイの地理、時代背景、ユニット同士の因縁設定' },
-  { label: 'イラストレーター・レアリティ', detail: 'SP、SVR、LSR、DSR、SECなどの高レア・特別イラスト' },
-  { label: '序盤〜中盤の優秀サブカード', detail: 'G1・G2の優秀なアタッカー、ブースター、サーチ・CC/SC要員' },
-  { label: 'オーダーカード', detail: 'ノーマル・ブリッツ・セットオーダー、レガリスピース' },
-  { label: 'ファーストヴァンガード(FV)', detail: '歴代のFV（ういんがる・ぶれいぶ、コンロー、クロノ・ドラン等）' },
-  { label: 'コラボ・外部作品参戦', detail: '刀剣乱舞、バンドリ、シャーマンキング、終末のワルキューレ、ぶいすぽっ！等' },
-  { label: 'ファイト中の現象・事故', detail: 'Gアシスト、6点ヒール、ダメ落ち、ダブクリ、事故、先3殺意' },
-  { label: 'サプライ・周辺グッズ', detail: '公式スリーブ、プレイマット、デッキホルダー、ダメカン、ヴァンガ祭グッズ' },
-  { label: 'ショップ大会・大型大会', detail: 'ショップファイト、大ヴァンガ祭、WGP、トリオファイトあるある' },
-  { label: 'カード名・漢字・ルビ', detail: '中二病感あふれるカッコいいカード名、難読漢字、技名' },
-  { label: 'コミックス・外伝作品', detail: '伊藤彰先生漫画版、みにヴぁん、ターナバウト、YouthQuake等' },
-  { label: 'コスト管理・リソース戦術', detail: 'CB、SB、EB、バインド、ドロップ活用などのリソース戦術' },
-  { label: 'デッキ構築・調整のこだわり', detail: 'トリガー配分、ピン挿し、レアリティ統一、プロキシ調整等' },
+  {
+    label: '無印〜G期アニメキャラ',
+    detail:
+      '無印・アジアサーキット・リンクジョーカー・レギオンメイト・Gシリーズの登場人物（メインからサブキャラ、敵役まで幅広く）',
+  },
+  {
+    label: 'overDress〜Divinezキャラ',
+    detail:
+      'overDress・will+Dress・Divinezシリーズの登場人物（チームメンバー、デラックス出場者、運命者・宿命者の使い手など）',
+  },
+  {
+    label: '初期〜G期の象徴ユニット',
+    detail:
+      '無印〜G期に登場した代表的なグレード3やGユニット（エースカード、切り札、アニメで印象的だったユニット）',
+  },
+  {
+    label: 'Dシリーズ・運命者/宿命者',
+    detail:
+      'Dシリーズ（スタンダード）のライドライン主軸ユニット、邂逅ユニット、運命者・宿命者・ドレス系ユニット',
+  },
+  {
+    label: 'リメイクVG(Vスタン)',
+    detail:
+      'Vシリーズ（Vスタンダード）のライドライン主軸ユニット、アニメで印象的だったユニット、特殊なVスタンユニット、イマジナリーギフト',
+  },
+  {
+    label: '完全ガード・守護者',
+    detail:
+      '歴代の完全ガード（守護者）ユニット、イラストや名前が印象的な完全ガード、特殊な完全ガード',
+  },
+  {
+    label: 'トリガーユニット',
+    detail:
+      'クリティカル・ヒール・ドロートリガー、スタンドトリガー、オーバートリガー（国家別・汎用）のイラストや思い出',
+  },
+  {
+    label: '24クランの個性',
+    detail:
+      '旧24クラン（ロイヤルパラディン、かげろう、オラクルシンクタンク、スパイクブラザーズ、ぬばたま、バミューダ△など）の特徴やイメージ',
+  },
+  {
+    label: '6大国家の個性',
+    detail:
+      'ドラゴンエンパイア、ダークステイツ、ブラントゲート、ケテルサンクチュアリ、ストイケイア、リリカルモナステリオの国家イメージ',
+  },
+  {
+    label: '歴代キーワード能力',
+    detail:
+      'リミットブレイク(LB4)、ブレイクライド、双闘(レギオン)、超越(ストライド)、GB、イマジナリーギフト、オーバードレス、ペルソナライド、ディヴァインスキルなど',
+  },
+  {
+    label: '環境を席巻したデッキ',
+    detail:
+      '歴代環境（無印環境、G環境、Vスタン、Pスタン、Dスタン）で猛威を振るったデッキタイプや一世を風靡したアーキタイプ',
+  },
+  {
+    label: 'トラウマ・壊れカード',
+    detail:
+      'ファイターズルール（制限・禁止）にかけられたカードや、対面に出てくると絶望した凶悪・理不尽なカード',
+  },
+  {
+    label: '名セリフ・掛け声',
+    detail:
+      'アニメのライド口上、ファイト中の決めゼリフ、印象的な叫び声や迷言（「スタンドアップ・ヴァンガード！」「イメージしろ！」など）',
+  },
+  {
+    label: 'アニメOP・ED主題歌',
+    detail:
+      '歴代アニメのオープニング・エンディング曲、挿入歌、アーティスト（JAM Project、サイキックラバー、ブシロード関連楽曲など）',
+  },
+  {
+    label: 'アニメの伝説回・名シーン',
+    detail:
+      '歴代アニメで語り草になっている熱いファイト、衝撃の展開、ギャグ回・日常回（水着回、合宿回、学園祭など）',
+  },
+  {
+    label: '種族・イラスト特徴',
+    detail:
+      'フレイムドラゴン、ヒューマン、エルフ、エンジェル、ワービースト、サイバロイド、マーメイドなどの種族や、武器（剣・槍・銃）を構えたユニット',
+  },
+  {
+    label: '惑星クレイの地域・設定',
+    detail:
+      'ユナイテッドサンクチュアリ、ドラゴンエンパイア、ダークゾーン、スターゲート、メガラニカ、ズーの地理や、クレイの時代背景・設定',
+  },
+  {
+    label: 'イラストレーター・レアリティ',
+    detail:
+      'SP、SVR、LSR、DSR、SECなどの高レアリティ仕様や、箔押し・特別イラスト・コラボカード（記録の継承者など）',
+  },
+  {
+    label: '序盤〜中盤の優秀サブカード',
+    detail:
+      'グレード1・グレード2の優秀なアタッカー、ブースター、サーチ役、コスト回復（CC/SC）要員の定番カード',
+  },
+  {
+    label: 'オーダーカード',
+    detail:
+      'ノーマルオーダー、ブリッツオーダー、セットオーダー、レガリスピース（四精織り成す清浄の盾など）の印象的なカード',
+  },
+  {
+    label: 'ファーストヴァンガード(FV)',
+    detail:
+      '歴代のファーストヴァンガード（ういんがる・ぶれいぶ、コンロー、クロノ・ドランなど）や先駆時代の思い出',
+  },
+  {
+    label: 'コラボ・外部作品参戦',
+    detail:
+      '刀剣乱舞、バンドリ、シャーマンキング、終末のワルキューレ、ぶいすぽっ！、コロコロなどのコラボタイトル・カード',
+  },
+  {
+    label: 'ファイト中の現象・事故',
+    detail:
+      'Gアシスト、トリガー貫通・6点ヒール、ダメ落ち、ダブクリ、手札事故、先攻3ターン目の殺意などファイト中のドラマ',
+  },
+  {
+    label: 'サプライ・周辺グッズ',
+    detail:
+      '公式スリーブ（ミニサイズ）、プレイマット、デッキホルダー、ダメカン・ファイターズカウンター、ヴァンガ祭グッズ',
+  },
+  {
+    label: 'ショップ大会・大型大会',
+    detail:
+      'カードショップの公認大会（ショップファイト）、大ヴァンガ祭、WGP、トリオファイトでのあるあるや思い出',
+  },
+  {
+    label: 'カード名・漢字・ルビ',
+    detail:
+      '中二病感あふれるカッコいいカード名、読めない難しい漢字のルビ、技名・スキル名のネーミングセンス',
+  },
+  {
+    label: 'コミックス・外伝作品',
+    detail:
+      '伊藤彰先生の漫画版ヴァンガード、外伝（みにヴぁん、ターナバウト、YouthQuakeなど）のキャラやオリジナルユニット',
+  },
+  {
+    label: 'コスト管理・リソース戦術',
+    detail:
+      'カウンターブラスト(CB)、ソウルブラスト(SB)、エネルギーブラスト(EB)、バインドゾーン、ドロップ活用などのリソース戦術',
+  },
+  {
+    label: 'デッキ構築・調整のこだわり',
+    detail:
+      'トリガー配分（前トリガー採用など）、ピン挿しカード、レアリティ統一、プロキシ調整などデッキビルドのこだわり',
+  },
 ];
 
-// 配列をシャッフルして指定個数取り出すヘルパー
-function pickRandomItems<T>(arr: T[], count: number): T[] {
-  const copy = [...arr];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy.slice(0, count);
-}
+// 16種類の質問切り込みパターン（毎回異なる角度の質問を作るため）
+const QUESTION_PATTERNS: string[] = [
+  '最も王道・代表的なもの（「〜といえば？」）',
+  '一番カッコいい・憧れるもの（「一番カッコいい〜といえば？」）',
+  'イラストが最高・美しいと思うもの（「イラストが神すぎる〜といえば？」）',
+  '一番強い・環境で暴れたと思うもの（「歴代最強クラスの〜といえば？」）',
+  '一番印象に残っている名シーン・思い出（「一番記憶に残っている〜といえば？」）',
+  '初心者にまずおすすめしたいもの（「初心者に勧めるならこの〜といえば？」）',
+  '名前・ネーミングセンスが最高なもの（「名前が一番カッコいい〜といえば？」）',
+  '一番トラウマ・相手にしたくないもの（「一番対面したくない〜といえば？」）',
+  '実は隠れた名カード・通好みなもの（「通が好む渋い〜といえば？」）',
+  '一番かわいい・癒やされるもの（「一番かわいい〜といえば？」）',
+  'アニメでの活躍が一番熱かったもの（「アニメで一番アツかった〜といえば？」）',
+  '一番お世話になった・愛用した思い出のもの（「一番お世話になった〜といえば？」）',
+  '設定や世界観が面白い・深いもの（「設定が魅力的な〜といえば？」）',
+  '逆転劇・ドラマが生まれやすいもの（「一番ドラマを生む〜といえば？」）',
+  '1枚は持っておきたい・憧れの象徴（「ファイターなら憧れる〜といえば？」）',
+  '特徴・クセが一番強いもの（「一番クセが強い〜といえば？」）',
+];
 
-async function callGeminiBatch(
+async function callGeminiJson(
   apiKey: string,
   prompt: string
-): Promise<TopicResult[]> {
+): Promise<Record<string, string>> {
+  // gemini-3.5-flash 固定（万が一旧ID終了で404になった場合のみ現行後継の gemini-3.6-flash を1回試行）
   const models = ['gemini-3.5-flash', 'gemini-3.6-flash'];
   let lastError = 'API呼び出しに失敗しました';
 
   for (const model of models) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`;
-
-    // トークンを多めに確保しつつ思考オフ（thinkingBudget: 0）で一括高速生成
-    let response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 1.05,
-          maxOutputTokens: 1200,
-          thinkingConfig: { thinkingBudget: 0 },
-        },
-      }),
-    });
-
-    if (response.status === 400) {
-      response = await fetch(url, {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+        apiKey
+      )}`,
+      {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: {
-            temperature: 1.05,
-            maxOutputTokens: 1200,
+            temperature: 1.0,
           },
         }),
-      });
-    }
+      }
+    );
 
     if (!response.ok) {
       const errText = await response.text();
@@ -129,44 +228,62 @@ async function callGeminiBatch(
     const rawText =
       data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
 
-    // JSON配列 [...] を抽出
-    const arrayMatch = rawText.match(/\[[\s\S]*\]/);
-    if (!arrayMatch) {
-      throw new Error('AIの返答から問題リストを解析できませんでした');
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error('AIの返答からJSONを解析できませんでした');
     }
-
-    const parsed = JSON.parse(arrayMatch[0]) as TopicResult[];
-    return parsed.filter((item) => item && typeof item.topic === 'string' && item.topic.trim());
+    return JSON.parse(jsonMatch[0]) as Record<string, string>;
   }
 
   throw new Error(lastError);
 }
 
-// 通常AIのバッチ生成
-async function fetchNormalBatch(
+// 通常のAIお題生成
+export async function generateTrendTopic(
   apiKey: string,
   excludeTopic = ''
-): Promise<TopicResult[]> {
-  const prompt = `パーティーゲーム「全員一致ゲーム」のお題を${BATCH_SIZE}個まとめて作成してください。
-ジャンルは女性声優・アニメ・カードファイト!!ヴァンガード・ゲーム・一般常識などバラバラに散らすこと。
-条件:
-- すべて「〜といえば？」で終わる15〜40文字の疑問文。
-- 「${excludeTopic}」とは被らないこと。
-- 以下のJSON配列のみを出力（解説文禁止）:
-[{"topic":"お題1","trendUsed":"ジャンル名"},{"topic":"お題2","trendUsed":"ジャンル名"}]`;
+): Promise<{ topic: string; trendUsed: string }> {
+  const genres = [
+    '食べ物・グルメ・スイーツ',
+    '学校・青春・学生生活',
+    'アニメ・マンガ・ゲーム全般',
+    '季節のイベント・旅行・休日',
+    'コンビニ・スーパー・日用品',
+    'スポーツ・部活・運動会',
+    '動物・生き物・自然',
+    '職業・アルバイト・大人の日常',
+  ];
+  const genre = genres[Math.floor(Math.random() * genres.length)];
 
-  return await callGeminiBatch(apiKey, prompt);
+  const prompt = `あなたはパーティーゲーム「全員一致ゲーム」の出題AIです。
+プレイヤー全員が「せーの！」でフリップに答えを書いて一致を目指す、盛り上がるお題を1つだけ作成してください。
+
+【今回のジャンル】
+${genre}
+
+【ルール】
+- 必ず「〜といえば？」で終わる短い疑問文（15〜32文字程度）にすること。
+- 答えが1通りに絞られすぎず、かといってバラバラになりすぎない絶妙なラインにすること。
+- 除外お題: 「${excludeTopic}」とは別のお題にすること。
+- 出力は必ず以下のJSON形式のみとし、余計な文章は一切含めないこと。
+{"topic": "お題の文章", "trendUsed": "${genre}"}`;
+
+  const parsed = await callGeminiJson(apiKey, prompt);
+  return {
+    topic: parsed.topic || 'おにぎりの定番の具といえば？',
+    trendUsed: parsed.trendUsed || genre,
+  };
 }
 
-// ヴァンガードAIのバッチ生成（12個の異なる切り口で一括作成）
-async function fetchVanguardBatch(
+// ヴァンガードオンリーAIお題生成（28切り口 × 16質問パターン × 履歴除外）
+export async function generateVanguardTopic(
   apiKey: string,
   excludeTopic = ''
-): Promise<TopicResult[]> {
-  const selectedAngles = pickRandomItems(VANGUARD_ANGLES, BATCH_SIZE);
-  const angleListText = selectedAngles
-    .map((a, idx) => `${idx + 1}. VG・${a.label}（${a.detail}）`)
-    .join('\n');
+): Promise<{ topic: string; trendUsed: string }> {
+  const angle =
+    VANGUARD_ANGLES[Math.floor(Math.random() * VANGUARD_ANGLES.length)];
+  const pattern =
+    QUESTION_PATTERNS[Math.floor(Math.random() * QUESTION_PATTERNS.length)];
 
   const history = getVanguardHistory();
   const excludeList = Array.from(
@@ -174,106 +291,41 @@ async function fetchVanguardBatch(
   ).slice(0, MAX_HISTORY_COUNT);
 
   const excludeText =
-    excludeList.length > 0 ? excludeList.join(' / ') : 'なし';
+    excludeList.length > 0
+      ? excludeList.map((t, i) => `${i + 1}. ${t}`).join('\n')
+      : 'なし';
 
-  const prompt = `「カードファイト!! ヴァンガード」の全員一致ゲーム用のお題を、以下の${BATCH_SIZE}個の切り口それぞれについて1問ずつ（計${BATCH_SIZE}問）作成してください。
+  const prompt = `あなたは「カードファイト!! ヴァンガード」ガチ勢＆ファン向けのパーティーゲーム「全員一致ゲーム」の出題AIです。
+ヴァンガードプレイヤー同士が「わかる！」「いやこっちだろ！」と盛り上がれるお題を1つだけ作成してください。
 
-【今回の${BATCH_SIZE}個の切り口】
-${angleListText}
+【今回のテーマ切り口】
+・カテゴリ: ${angle.label}
+・詳細範囲: ${angle.detail}
+
+【今回の質問の切り込み方】
+・${pattern}
 
 【作成ルール】
-- すべて「〜といえば？」で終わる15〜38文字の日本語疑問文にすること。
-- 王道からコア・マイナーネタ、具体的なシチュエーションまで切り込み方をバラバラにする（「一番カッコいい〜」「イラストが神な〜」「トラウマな〜」「通好みな〜」「初心者に勧めたい〜」など多様に）。
-- プレイヤーがフリップに具体的な「カード名・キャラ名・クラン/国家名・能力名・用語・シチュエーション」を1つ書ける質問にすること。
-- 既出リストと重複禁止: [${excludeText}]
-- 必ず以下のJSON配列のみを出力（マークダウンや解説文は一切不要）:
-[{"topic":"お題1","trendUsed":"VG・切り口名"},{"topic":"お題2","trendUsed":"VG・切り口名"}]`;
+1. 必ず「〜といえば？」で終わる日本語の疑問文（15〜38文字程度）にすること。
+2. 王道ネタだけでなく、ヴァンガード好きならニヤリとするコア・マイナー寄りの切り口や具体的なシチュエーションも積極的に歓迎します（ただし答えが存在しない架空の前提はNG）。
+3. プレイヤーがフリップに具体的な「カード名・キャラ名・クラン/国家名・能力名・用語・シチュエーション」を1つ書ける質問にすること。
+4. 以下の「過去に出題済みのお題リスト」と内容や質問パターンが被らない、全く新しい切り口のお題にすること。
 
-  const results = await callGeminiBatch(apiKey, prompt);
-  saveVanguardHistoryBatch(results.map((r) => r.topic));
-  return results;
-}
+【過去に出題済みのお題リスト（重複禁止）】
+${excludeText}
 
-// 裏側でのバックグラウンド補充（通常AI）
-function refillNormalInBackground(apiKey: string, excludeTopic = '') {
-  if (!apiKey || isFetchingNormal || normalPool.length > REFILL_THRESHOLD) return;
-  isFetchingNormal = true;
-  fetchNormalBatch(apiKey, excludeTopic)
-    .then((items) => {
-      normalPool.push(...items);
-    })
-    .catch(() => {
-      // バックグラウンド補充失敗時は無視
-    })
-    .finally(() => {
-      isFetchingNormal = false;
-    });
-}
+【出力形式】
+必ず以下のJSON形式のみを出力し、マークダウン記号や解説文は一切付けないこと。
+{"topic": "生成したお題の文章", "trendUsed": "VG・${angle.label}"}`;
 
-// 裏側でのバックグラウンド補充（ヴァンガードAI）
-function refillVanguardInBackground(apiKey: string, excludeTopic = '') {
-  if (!apiKey || isFetchingVanguard || vanguardPool.length > REFILL_THRESHOLD) return;
-  isFetchingVanguard = true;
-  fetchVanguardBatch(apiKey, excludeTopic)
-    .then((items) => {
-      vanguardPool.push(...items);
-    })
-    .catch(() => {
-      // バックグラウンド補充失敗時は無視
-    })
-    .finally(() => {
-      isFetchingVanguard = false;
-    });
-}
+  const parsed = await callGeminiJson(apiKey, prompt);
+  const generatedTopic =
+    parsed.topic || 'ロイヤルパラディンの代表的なグレード3といえば？';
 
-// ★ ホストが部屋に入った瞬間に呼び出して、1問目から待ち時間ゼロにする事前ウォームアップ
-export function warmupTopicPools(apiKey: string): void {
-  const cleaned = apiKey.trim();
-  if (!cleaned) return;
-  refillVanguardInBackground(cleaned);
-  refillNormalInBackground(cleaned);
-}
+  saveVanguardHistory(generatedTopic);
 
-// 通常のAIお題取得（プールから即取り出し＋残少なら裏で補充）
-export async function generateTrendTopic(
-  apiKey: string,
-  excludeTopic = ''
-): Promise<TopicResult> {
-  while (normalPool.length > 0) {
-    const next = normalPool.shift()!;
-    if (next.topic !== excludeTopic) {
-      refillNormalInBackground(apiKey, next.topic);
-      return next;
-    }
-  }
-
-  const batch = await fetchNormalBatch(apiKey, excludeTopic);
-  const first = batch.shift() || {
-    topic: 'おにぎりの定番の具といえば？',
-    trendUsed: '食べ物・グルメ',
+  return {
+    topic: generatedTopic,
+    trendUsed: parsed.trendUsed || `VG・${angle.label}`,
   };
-  normalPool.push(...batch);
-  return first;
-}
-
-// ヴァンガードオンリーAIお題取得（プールから即取り出し＋残少なら裏で補充）
-export async function generateVanguardTopic(
-  apiKey: string,
-  excludeTopic = ''
-): Promise<TopicResult> {
-  while (vanguardPool.length > 0) {
-    const next = vanguardPool.shift()!;
-    if (next.topic !== excludeTopic) {
-      refillVanguardInBackground(apiKey, next.topic);
-      return next;
-    }
-  }
-
-  const batch = await fetchVanguardBatch(apiKey, excludeTopic);
-  const first = batch.shift() || {
-    topic: 'ロイヤルパラディンの代表的なグレード3といえば？',
-    trendUsed: 'VG・初期〜G期の象徴ユニット',
-  };
-  vanguardPool.push(...batch);
-  return first;
 }
