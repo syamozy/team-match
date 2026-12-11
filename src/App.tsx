@@ -9,12 +9,13 @@ type AnswerData = {
   image: string;
 };
 
+// 'trio'（隠しボタン[T]：禍々しい虹色演出）を追加
+type GamePhase = 'answering' | 'revealed' | 'cleared' | 'mismatch' | 'trio';
+
 type MemberData = {
   name: string;
   joinedAt: number;
 };
-
-type GamePhase = 'answering' | 'revealed' | 'cleared';
 
 type RoomData = {
   hostId: string;
@@ -153,9 +154,7 @@ function App() {
 
     const unsubscribe = onValue(connectedRef, (snap) => {
       if (snap.val() === true) {
-        // 切断・ブラウザ閉じ時にサーバー側で自動削除するよう予約
         onDisconnect(myMemberRef).remove();
-        // 自分を参加者リストに登録
         set(myMemberRef, {
           name: nickname,
           joinedAt: Date.now(),
@@ -165,7 +164,6 @@ function App() {
 
     return () => {
       unsubscribe();
-      // 部屋移動・設定画面へ戻った時は手動で即削除
       remove(myMemberRef);
     };
   }, [roomId, nickname, myId, isEditingName]);
@@ -203,7 +201,6 @@ function App() {
     const prevRoomId = roomId;
     const nextRoomId = roomInput.trim();
 
-    // 別の部屋へ移動する場合は前の部屋の参加者リストから自分を削除
     if (prevRoomId && nextRoomId && prevRoomId !== nextRoomId) {
       remove(ref(db, `rooms/${prevRoomId}/members/${myId}`));
     }
@@ -247,7 +244,7 @@ function App() {
     update(ref(db, `rooms/${roomId}`), { isSelectingTopic: selecting });
   };
 
-  const resetRoundInDb = (nextTopic: string, nextAttempt: number, trendHint = '') => {
+  const startNewRoundInDb = (nextTopic: string, nextAttempt: number, trendHint = '') => {
     if (!roomId || !isHost) return;
     update(ref(db, `rooms/${roomId}`), {
       topic: nextTopic,
@@ -309,18 +306,29 @@ function App() {
 
   const handleCancelDraft = () => {
     setDraftTopic(null);
-    setSelectingState(false);
+    if (roomData.phase === 'answering') {
+      setSelectingState(false);
+    }
   };
 
   const handleConfirmDraftTopic = () => {
     if (!draftTopic || !isHost) return;
     const hintToSave = draftTopic.source === 'ai' ? draftTopic.trendHint : '';
-    resetRoundInDb(draftTopic.topic, roomData.attempt, hintToSave);
+    const nextAttempt =
+      roomData.phase === 'cleared' || roomData.phase === 'trio'
+        ? 1
+        : roomData.phase === 'mismatch'
+        ? roomData.attempt + 1
+        : roomData.attempt;
+
+    startNewRoundInDb(draftTopic.topic, nextAttempt, hintToSave);
   };
 
   const handleReplaySameTopic = () => {
     if (!isHost) return;
-    resetRoundInDb(roomData.topic, roomData.attempt, roomData.trendHint || '');
+    const nextAttempt =
+      roomData.phase === 'mismatch' ? roomData.attempt + 1 : roomData.attempt;
+    startNewRoundInDb(roomData.topic, nextAttempt, roomData.trendHint || '');
   };
 
   const handleSetCustomTopic = (e: React.FormEvent) => {
@@ -328,7 +336,14 @@ function App() {
     if (!isHost) return;
     const trimmed = customTopicInput.trim();
     if (!trimmed) return;
-    resetRoundInDb(trimmed, roomData.attempt, '');
+    const nextAttempt =
+      roomData.phase === 'cleared' || roomData.phase === 'trio'
+        ? 1
+        : roomData.phase === 'mismatch'
+        ? roomData.attempt + 1
+        : roomData.attempt;
+
+    startNewRoundInDb(trimmed, nextAttempt, '');
     setCustomTopicInput('');
     setIsEditingTopic(false);
   };
@@ -359,31 +374,32 @@ function App() {
     update(ref(db, `rooms/${roomId}`), { phase: 'revealed' });
   };
 
+  // 正解判定（赤）
   const handleJudgeMatch = () => {
     if (!isHost) return;
-    update(ref(db, `rooms/${roomId}`), { phase: 'cleared' });
-  };
-
-  const handleStartNextQuestion = () => {
-    if (!isHost) return;
     update(ref(db, `rooms/${roomId}`), {
-      attempt: 1,
-      phase: 'answering',
+      phase: 'cleared',
       isSelectingTopic: true,
-      roundId: (roomData.roundId || 1) + 1,
-      answers: null,
     });
-    handleRollAiTopic();
+    setDraftTopic(null);
   };
 
+  // 不正解判定（青）
   const handleJudgeMismatch = () => {
     if (!isHost) return;
     update(ref(db, `rooms/${roomId}`), {
-      phase: 'answering',
-      attempt: roomData.attempt + 1,
+      phase: 'mismatch',
       isSelectingTopic: true,
-      roundId: (roomData.roundId || 1) + 1,
-      answers: null,
+    });
+    setDraftTopic(null);
+  };
+
+  // ★ 隠しボタン [T] 判定（禍々しい虹色）
+  const handleJudgeTrio = () => {
+    if (!isHost) return;
+    update(ref(db, `rooms/${roomId}`), {
+      phase: 'trio',
+      isSelectingTopic: true,
     });
     setDraftTopic(null);
   };
@@ -404,7 +420,12 @@ function App() {
 
   const showLobby = isEditingName || !roomId;
   const isSelecting = Boolean(roomData.isSelectingTopic);
-  const isWaitingForNextTopic = !isHost && isSelecting;
+  const isResultPhase =
+    roomData.phase === 'cleared' ||
+    roomData.phase === 'mismatch' ||
+    roomData.phase === 'trio';
+  const isInitialSelectingForGuest =
+    !isHost && roomData.phase === 'answering' && isSelecting;
 
   // 1. ロビー画面
   if (showLobby) {
@@ -516,7 +537,64 @@ function App() {
   // 2. ゲーム本編
   return (
     <div style={{ padding: '16px', maxWidth: '820px', margin: '0 auto' }}>
-      {/* トップバー：役割バッジ・参加者人数（クリックで展開）・招待 */}
+      {/* 禍々しい虹色アニメーション定義 */}
+      <style>{`
+        @keyframes ominousRainbowFlow {
+          0% {
+            background-position: 0% 50%;
+            filter: hue-rotate(0deg) saturate(1.4) contrast(1.15);
+          }
+          50% {
+            background-position: 100% 50%;
+            filter: hue-rotate(180deg) saturate(1.8) contrast(1.25);
+          }
+          100% {
+            background-position: 0% 50%;
+            filter: hue-rotate(360deg) saturate(1.4) contrast(1.15);
+          }
+        }
+        @keyframes ominousPulseShadow {
+          0%, 100% {
+            box-shadow: 0 0 22px rgba(220, 38, 38, 0.65), inset 0 0 18px rgba(88, 28, 135, 0.65);
+          }
+          33% {
+            box-shadow: 0 0 28px rgba(124, 58, 237, 0.8), inset 0 0 22px rgba(16, 185, 129, 0.55);
+          }
+          66% {
+            box-shadow: 0 0 26px rgba(234, 179, 8, 0.75), inset 0 0 20px rgba(190, 24, 93, 0.65);
+          }
+        }
+        .ominous-rainbow-bg {
+          background: linear-gradient(
+            125deg,
+            #2e0219,
+            #991b1b,
+            #9a3412,
+            #3f6212,
+            #065f46,
+            #1e3a8a,
+            #581c87,
+            #111827,
+            #881337
+          );
+          background-size: 400% 400%;
+          animation: ominousRainbowFlow 3.5s ease-in-out infinite, ominousPulseShadow 2.2s ease-in-out infinite;
+        }
+        .ominous-rainbow-card {
+          background: linear-gradient(
+            135deg,
+            #450a0a,
+            #4c1d95,
+            #064e3b,
+            #78350f,
+            #1e1b4b
+          );
+          background-size: 300% 300%;
+          animation: ominousRainbowFlow 2.8s linear infinite;
+        }
+      `}</style>
+
+      {/* トップバー */}
       <header
         style={{
           position: 'relative',
@@ -586,7 +664,6 @@ function App() {
               部屋：{roomId}
             </span>
 
-            {/* ★ リアルタイム参加者数ボタン（クリックで参加者一覧を展開） */}
             <button
               type="button"
               onClick={() => setShowMemberList((prev) => !prev)}
@@ -647,7 +724,6 @@ function App() {
           </div>
         </div>
 
-        {/* ★ クリックで開くリアルタイム参加者リスト */}
         {showMemberList && (
           <div
             style={{
@@ -726,7 +802,7 @@ function App() {
           第 {roomData.attempt} 回目の挑戦
         </span>
 
-        {/* 行数が変わっても高さがガタつかない固定高さコンテナ */}
+        {/* 固定高さコンテナ */}
         <div
           style={{
             minHeight: '3.2em',
@@ -742,16 +818,15 @@ function App() {
               margin: 0,
               fontSize: 'clamp(18px, 4.2vw, 24px)',
               lineHeight: 1.4,
-              color: isWaitingForNextTopic ? '#94a3b8' : '#ffffff',
+              color: isInitialSelectingForGuest ? '#94a3b8' : '#ffffff',
             }}
           >
-            {isWaitingForNextTopic ? '（お題出題中...）' : roomData.topic}
+            {isInitialSelectingForGuest ? '（お題出題中...）' : roomData.topic}
           </h1>
         </div>
 
-        {/* トレンドバッジ枠 */}
         <div style={{ minHeight: '24px', marginBottom: '8px' }}>
-          {!isWaitingForNextTopic && roomData.trendHint && (
+          {!isInitialSelectingForGuest && roomData.trendHint && (
             <span
               style={{
                 fontSize: '11px',
@@ -778,7 +853,9 @@ function App() {
                   marginBottom: '10px',
                 }}
               >
-                👇 次のお題を抽選するか、同じお題で再出題してください（参加者には「お題出題中...」と表示中）
+                {isResultPhase
+                  ? '👇 結果発表中！次のお題を抽選して確定すると全員の回答画面へ進みます'
+                  : '👇 次のお題を抽選して確定してください（参加者には「お題出題中...」と表示中）'}
               </div>
             )}
 
@@ -823,7 +900,9 @@ function App() {
                   setIsEditingTopic(nextOpen);
                   setIsEditingApiKey(false);
                   setDraftTopic(null);
-                  setSelectingState(nextOpen);
+                  if (roomData.phase === 'answering') {
+                    setSelectingState(nextOpen);
+                  }
                 }}
                 style={{
                   padding: '8px 12px',
@@ -853,7 +932,7 @@ function App() {
                     cursor: 'pointer',
                   }}
                 >
-                  🔁 今のまま出題する
+                  🔁 同じお題で次へ
                 </button>
               )}
 
@@ -903,7 +982,7 @@ function App() {
                   }}
                 >
                   <span style={{ color: '#c4b5fd', fontWeight: 'bold' }}>
-                    👀 次のお題候補（確定するまで参加者には見えません）
+                    👀 次のお題候補（確定すると全員の回答入力画面に切り替わります）
                   </span>
                   <button
                     onClick={handleCancelDraft}
@@ -1075,7 +1154,9 @@ function App() {
           </>
         ) : (
           <div style={{ fontSize: '12px', color: '#94a3b8' }}>
-            {isWaitingForNextTopic
+            {isResultPhase
+              ? `👑 ホスト（${roomData.hostName}）が次のお題を抽選中...`
+              : isInitialSelectingForGuest
               ? `👑 ホスト（${roomData.hostName}）がお題を選んでいます...`
               : `👑 ホスト（${roomData.hostName}）が出題しています`}
           </div>
@@ -1085,7 +1166,7 @@ function App() {
       {/* フェーズ1：回答入力エリア */}
       {roomData.phase === 'answering' && (
         <section style={{ marginBottom: '28px' }}>
-          {isWaitingForNextTopic ? (
+          {isInitialSelectingForGuest ? (
             <div
               style={{
                 width: '100%',
@@ -1114,61 +1195,129 @@ function App() {
         </section>
       )}
 
-      {/* フェーズ3：クリア祝福バナー */}
-      {roomData.phase === 'cleared' && !isWaitingForNextTopic && (
+      {/* 正解発表バナー（phase === 'cleared'：赤基調） */}
+      {roomData.phase === 'cleared' && (
         <section
           style={{
-            background: 'linear-gradient(135deg, #fef9c3 0%, #fef08a 100%)',
-            border: '3px solid #eab308',
+            background: 'linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%)',
+            border: '3px solid #ef4444',
             borderRadius: '18px',
-            padding: '28px 20px',
+            padding: '24px 20px',
             textAlign: 'center',
-            marginBottom: '28px',
-            boxShadow: '0 10px 25px rgba(234, 179, 8, 0.25)',
+            marginBottom: '24px',
+            boxShadow: '0 10px 25px rgba(239, 68, 68, 0.22)',
           }}
         >
-          <div style={{ fontSize: '44px', lineHeight: 1 }}>🎉</div>
-          <h2 style={{ color: '#854d0e', margin: '10px 0 6px', fontSize: '24px' }}>
-            全員一致おめでとう！！
+          <div style={{ fontSize: '42px', lineHeight: 1 }}>⭕🎉</div>
+          <h2 style={{ color: '#991b1b', margin: '8px 0 6px', fontSize: '24px' }}>
+            正解！全員一致おめでとう！！
           </h2>
-          <p style={{ color: '#a16207', fontWeight: 'bold', margin: '0 0 18px', fontSize: '15px' }}>
+          <p style={{ color: '#b91c1c', fontWeight: 'bold', margin: '0 0 12px', fontSize: '15px' }}>
             「{roomData.topic}」を {roomData.attempt} 回目の挑戦でクリア！
           </p>
-          {isHost ? (
-            <button
-              onClick={handleStartNextQuestion}
-              disabled={isGeneratingTopic}
-              style={{
-                padding: '12px 26px',
-                background: 'linear-gradient(135deg, #7c3aed 0%, #2563eb 100%)',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '12px',
-                fontSize: '15px',
-                fontWeight: 'bold',
-                boxShadow: '0 4px 12px rgba(124, 58, 237, 0.35)',
-                cursor: isGeneratingTopic ? 'wait' : 'pointer',
-              }}
-            >
-              {isGeneratingTopic ? '⏳ 次のお題を準備中...' : '✨ 次のお題を選ぶ →'}
-            </button>
-          ) : (
-            <div style={{ fontSize: '13px', color: '#854d0e', fontWeight: 'bold' }}>
-              👑 ホスト（{roomData.hostName}）が次のお題を選ぶのを待っています...
-            </div>
-          )}
+          <div style={{ fontSize: '13px', color: '#7f1d1d', fontWeight: 'bold' }}>
+            {isHost
+              ? '👆 上のお題ボードから次のお題を抽選して「出題する」を押してください'
+              : `👑 ホスト（${roomData.hostName}）が次のお題を抽選しています...`}
+          </div>
         </section>
       )}
 
-      {/* みんなのフリップ一覧 */}
+      {/* 不正解発表バナー（phase === 'mismatch'：青基調） */}
+      {roomData.phase === 'mismatch' && (
+        <section
+          style={{
+            background: 'linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%)',
+            border: '3px solid #3b82f6',
+            borderRadius: '18px',
+            padding: '24px 20px',
+            textAlign: 'center',
+            marginBottom: '24px',
+            boxShadow: '0 10px 25px rgba(59, 130, 246, 0.22)',
+          }}
+        >
+          <div style={{ fontSize: '42px', lineHeight: 1 }}>❌💦</div>
+          <h2 style={{ color: '#1e40af', margin: '8px 0 6px', fontSize: '24px' }}>
+            不正解！全員一致ならず…
+          </h2>
+          <p style={{ color: '#1d4ed8', fontWeight: 'bold', margin: '0 0 12px', fontSize: '15px' }}>
+            次は第 {roomData.attempt + 1} 回目の挑戦！
+          </p>
+          <div style={{ fontSize: '13px', color: '#1e3a8a', fontWeight: 'bold' }}>
+            {isHost
+              ? '👆 上のお題ボードから次のお題を抽選して「出題する」を押してください'
+              : `👑 ホスト（${roomData.hostName}）が次のお題を抽選しています...`}
+          </div>
+        </section>
+      )}
+
+      {/* ★ 隠しボタン[T]結果バナー（phase === 'trio'：禍々しい虹色演出） */}
+      {roomData.phase === 'trio' && (
+        <section
+          className="ominous-rainbow-bg"
+          style={{
+            border: '3px solid #f43f5e',
+            borderRadius: '18px',
+            padding: '28px 20px',
+            textAlign: 'center',
+            marginBottom: '24px',
+            color: '#ffffff',
+          }}
+        >
+          <div style={{ fontSize: '44px', lineHeight: 1, textShadow: '0 0 12px #000' }}>
+            🌈👁️🃏
+          </div>
+          <h2
+            style={{
+              color: '#fef08a',
+              margin: '12px 0 10px',
+              fontSize: 'clamp(20px, 4.8vw, 27px)',
+              lineHeight: 1.4,
+              textShadow: '0 2px 10px rgba(0,0,0,0.95), 0 0 20px rgba(239,68,68,0.9)',
+            }}
+          >
+            おめでとう！新春ヴァンガ祭はこれでトリオに出るよ！
+          </h2>
+          <div
+            style={{
+              fontSize: '13px',
+              color: '#f8fafc',
+              fontWeight: 'bold',
+              textShadow: '0 1px 6px rgba(0,0,0,0.9)',
+            }}
+          >
+            {isHost
+              ? '👆 上のお題ボードから次のお題を抽選して「出題する」を押してください'
+              : `👑 ホスト（${roomData.hostName}）が次のお題を抽選しています...`}
+          </div>
+        </section>
+      )}
+
+      {/* みんなのフリップ一覧（正解＝赤 / 不正解＝青 / 隠し[T]＝禍々しい虹色） */}
       <section
+        className={roomData.phase === 'trio' ? 'ominous-rainbow-bg' : undefined}
         style={{
-          backgroundColor: 'rgba(255, 255, 255, 0.8)',
+          backgroundColor:
+            roomData.phase === 'cleared'
+              ? 'rgba(254, 226, 226, 0.85)'
+              : roomData.phase === 'mismatch'
+              ? 'rgba(219, 234, 254, 0.85)'
+              : roomData.phase === 'trio'
+              ? undefined
+              : 'rgba(255, 255, 255, 0.85)',
           backdropFilter: 'blur(8px)',
           borderRadius: '18px',
           padding: '18px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 4px 15px rgba(0,0,0,0.03)',
+          border:
+            roomData.phase === 'cleared'
+              ? '2px solid #ef4444'
+              : roomData.phase === 'mismatch'
+              ? '2px solid #3b82f6'
+              : roomData.phase === 'trio'
+              ? '3px solid #e879f9'
+              : '1px solid #e2e8f0',
+          boxShadow: '0 4px 15px rgba(0,0,0,0.04)',
+          transition: 'background-color 0.3s ease, border-color 0.3s ease',
         }}
       >
         <div
@@ -1181,8 +1330,19 @@ function App() {
             marginBottom: '16px',
           }}
         >
-          <h3 style={{ margin: 0, fontSize: '16px', color: '#334155' }}>
-            みんなのフリップ（<span style={{ color: '#2563eb' }}>{answerCount}</span> / {memberCount}人回答）
+          <h3
+            style={{
+              margin: 0,
+              fontSize: '16px',
+              color: roomData.phase === 'trio' ? '#ffffff' : '#1e293b',
+              textShadow: roomData.phase === 'trio' ? '0 1px 6px rgba(0,0,0,0.9)' : 'none',
+            }}
+          >
+            みんなのフリップ（
+            <span style={{ color: roomData.phase === 'trio' ? '#fde047' : '#2563eb' }}>
+              {answerCount}
+            </span>{' '}
+            / {memberCount}人回答）
           </h3>
 
           {isHost ? (
@@ -1207,37 +1367,57 @@ function App() {
               )}
 
               {roomData.phase === 'revealed' && (
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <button
                     onClick={handleJudgeMismatch}
                     style={{
                       padding: '10px 16px',
-                      backgroundColor: '#475569',
+                      backgroundColor: '#2563eb',
                       color: '#fff',
                       border: 'none',
                       borderRadius: '10px',
                       fontWeight: 'bold',
                       fontSize: '13px',
+                      boxShadow: '0 4px 10px rgba(37, 99, 235, 0.3)',
                       cursor: 'pointer',
                     }}
                   >
-                    不一致（もう1回！）
+                    ❌ 不一致（青）
                   </button>
                   <button
                     onClick={handleJudgeMatch}
                     style={{
                       padding: '10px 18px',
-                      backgroundColor: '#16a34a',
+                      backgroundColor: '#dc2626',
                       color: '#fff',
                       border: 'none',
                       borderRadius: '10px',
                       fontWeight: 'bold',
                       fontSize: '13px',
-                      boxShadow: '0 4px 10px rgba(22, 163, 74, 0.3)',
+                      boxShadow: '0 4px 10px rgba(220, 38, 38, 0.3)',
                       cursor: 'pointer',
                     }}
                   >
-                    ✨ 全員一致！（クリア）
+                    ⭕ 全員一致！（赤）
+                  </button>
+                  {/* ★ 隠しボタン [T]（目立たないカモフラージュスタイル） */}
+                  <button
+                    type="button"
+                    onClick={handleJudgeTrio}
+                    aria-label="T"
+                    style={{
+                      padding: '4px 6px',
+                      backgroundColor: 'transparent',
+                      color: 'rgba(148, 163, 184, 0.35)',
+                      border: '1px solid transparent',
+                      borderRadius: '6px',
+                      fontSize: '11px',
+                      fontWeight: 'bold',
+                      cursor: 'pointer',
+                      userSelect: 'none',
+                    }}
+                  >
+                    [T]
                   </button>
                 </div>
               )}
@@ -1247,16 +1427,25 @@ function App() {
               style={{
                 fontSize: '12px',
                 fontWeight: 'bold',
-                color: '#64748b',
-                backgroundColor: '#f1f5f9',
+                color:
+                  roomData.phase === 'cleared'
+                    ? '#991b1b'
+                    : roomData.phase === 'mismatch'
+                    ? '#1e40af'
+                    : roomData.phase === 'trio'
+                    ? '#701a75'
+                    : '#64748b',
+                backgroundColor: 'rgba(255,255,255,0.85)',
                 padding: '6px 12px',
                 borderRadius: '8px',
               }}
             >
-              {isWaitingForNextTopic && `🎲 ${roomData.hostName} がお題を選定中...`}
-              {!isWaitingForNextTopic && roomData.phase === 'answering' && `👑 ${roomData.hostName} のオープン待ち...`}
-              {!isWaitingForNextTopic && roomData.phase === 'revealed' && `👑 ${roomData.hostName} が判定中...`}
-              {!isWaitingForNextTopic && roomData.phase === 'cleared' && `🎉 クリア！`}
+              {isInitialSelectingForGuest && `🎲 ${roomData.hostName} がお題を選定中...`}
+              {!isInitialSelectingForGuest && roomData.phase === 'answering' && `👑 ${roomData.hostName} のオープン待ち...`}
+              {roomData.phase === 'revealed' && `👑 ${roomData.hostName} が判定中...`}
+              {roomData.phase === 'cleared' && `⭕ 全員一致！（次のお題待ち）`}
+              {roomData.phase === 'mismatch' && `❌ 不一致！（次のお題待ち）`}
+              {roomData.phase === 'trio' && `🌈 トリオ決定！（次のお題待ち）`}
             </div>
           )}
         </div>
@@ -1282,63 +1471,98 @@ function App() {
               gap: '12px',
             }}
           >
-            {Object.entries(answers).map(([uid, data]) => (
-              <div
-                key={uid}
-                style={{
-                  border: roomData.phase === 'cleared' ? '3px solid #eab308' : '2px solid #cbd5e1',
-                  borderRadius: '12px',
-                  padding: '8px',
-                  backgroundColor: '#fff',
-                  textAlign: 'center',
-                  boxShadow: '0 3px 8px rgba(0,0,0,0.05)',
-                }}
-              >
-                {roomData.phase === 'revealed' || roomData.phase === 'cleared' ? (
-                  <img
-                    src={data.image}
-                    alt={data.name}
-                    style={{
-                      width: '100%',
-                      aspectRatio: '2 / 1',
-                      objectFit: 'contain',
-                      display: 'block',
-                    }}
-                  />
-                ) : (
-                  <div
-                    style={{
-                      width: '100%',
-                      aspectRatio: '2 / 1',
-                      background: 'linear-gradient(135deg, #1e293b 0%, #334155 100%)',
-                      color: '#fff',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      borderRadius: '6px',
-                      fontWeight: 'bold',
-                      fontSize: '13px',
-                      letterSpacing: '0.05em',
-                    }}
-                  >
-                    🔒 回答済み
-                  </div>
-                )}
+            {Object.entries(answers).map(([uid, data]) => {
+              const isRevealedAll =
+                roomData.phase === 'revealed' ||
+                roomData.phase === 'cleared' ||
+                roomData.phase === 'mismatch' ||
+                roomData.phase === 'trio';
+
+              return (
                 <div
+                  key={uid}
+                  className={roomData.phase === 'trio' ? 'ominous-rainbow-card' : undefined}
                   style={{
-                    fontSize: '13px',
-                    fontWeight: 'bold',
-                    marginTop: '6px',
-                    color: '#1e293b',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
+                    border:
+                      roomData.phase === 'cleared'
+                        ? '3px solid #ef4444'
+                        : roomData.phase === 'mismatch'
+                        ? '3px solid #3b82f6'
+                        : roomData.phase === 'trio'
+                        ? '3px solid #fde047'
+                        : '2px solid #cbd5e1',
+                    borderRadius: '12px',
+                    padding: '8px',
+                    backgroundColor:
+                      roomData.phase === 'cleared'
+                        ? '#fef2f2'
+                        : roomData.phase === 'mismatch'
+                        ? '#eff6ff'
+                        : roomData.phase === 'trio'
+                        ? undefined
+                        : '#ffffff',
+                    textAlign: 'center',
+                    boxShadow: '0 3px 8px rgba(0,0,0,0.05)',
+                    transition: 'background-color 0.3s ease, border-color 0.3s ease',
                   }}
                 >
-                  {uid === roomData.hostId ? `👑 ${data.name}` : data.name}
+                  {isRevealedAll ? (
+                    <img
+                      src={data.image}
+                      alt={data.name}
+                      style={{
+                        width: '100%',
+                        aspectRatio: '2 / 1',
+                        objectFit: 'contain',
+                        display: 'block',
+                        backgroundColor: '#ffffff',
+                        borderRadius: '6px',
+                      }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: '100%',
+                        aspectRatio: '2 / 1',
+                        background: 'linear-gradient(135deg, #1e293b 0%, #334155 100%)',
+                        color: '#fff',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        borderRadius: '6px',
+                        fontWeight: 'bold',
+                        fontSize: '13px',
+                        letterSpacing: '0.05em',
+                      }}
+                    >
+                      🔒 回答済み
+                    </div>
+                  )}
+                  <div
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 'bold',
+                      marginTop: '6px',
+                      color:
+                        roomData.phase === 'cleared'
+                          ? '#991b1b'
+                          : roomData.phase === 'mismatch'
+                          ? '#1e40af'
+                          : roomData.phase === 'trio'
+                          ? '#fef08a'
+                          : '#1e293b',
+                      textShadow:
+                        roomData.phase === 'trio' ? '0 1px 4px rgba(0,0,0,0.9)' : 'none',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {uid === roomData.hostId ? `👑 ${data.name}` : data.name}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
