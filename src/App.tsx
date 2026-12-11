@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ref,
   onValue,
@@ -42,6 +42,17 @@ type DraftTopic = {
   topic: string;
   trendHint: string;
   source: 'preset' | 'ai' | 'vanguard-ai';
+};
+
+type SoundKey = 'question' | 'allAnswered' | 'reveal' | 'correct' | 'wrong';
+
+// public/sounds/ 配下に配置する音声ファイルパス
+const SOUND_PATHS: Record<SoundKey, string> = {
+  question: './sounds/news_title3.mp3', // 出題時：ニュースタイトル表示3
+  allAnswered: './sounds/all_answered.mp3', // 全員回答完了時（n/n人回答）
+  reveal: './sounds/jan.mp3', // 一斉オープン時：ジャン！
+  correct: './sounds/quiz_correct1.mp3', // 全員一致時：クイズ正解1
+  wrong: './sounds/quiz_wrong1.mp3', // 不一致時：クイズ不正解1
 };
 
 const PRESET_TOPICS = [
@@ -107,6 +118,28 @@ function App() {
   // ホスト不在検知時の自動引き継ぎ待機状態
   const [isMigratingHost, setIsMigratingHost] = useState<boolean>(false);
 
+  // 効果音 ON / OFF 状態（ブラウザに保存）
+  const [isSoundEnabled, setIsSoundEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('game_sound_enabled');
+    return saved === null ? true : saved === 'true';
+  });
+
+  // 音声インスタンス保持用 & 初回ロード誤爆防止用 ref
+  const audioMapRef = useRef<Partial<Record<SoundKey, HTMLAudioElement>>>({});
+  const prevSyncStateRef = useRef<{
+    initialized: boolean;
+    phase: GamePhase;
+    roundId: number;
+    isSelecting: boolean;
+    allAnswered: boolean;
+  }>({
+    initialized: false,
+    phase: 'answering',
+    roundId: 1,
+    isSelecting: true,
+    allAnswered: false,
+  });
+
   // Firebaseから同期される部屋のデータ
   const [roomData, setRoomData] = useState<RoomData>({
     hostId: '',
@@ -134,12 +167,52 @@ function App() {
   const [isEditingApiKey, setIsEditingApiKey] = useState<boolean>(false);
   const [apiKeyInput, setApiKeyInput] = useState<string>(geminiKey);
   const [isGeneratingTopic, setIsGeneratingTopic] = useState<boolean>(false);
-  // ★ APIキー入力後にどちらのAIお題を引くか記憶する
   const [pendingAiMode, setPendingAiMode] = useState<'ai' | 'vanguard-ai'>('ai');
+
+  // 効果音再生関数
+  const playSound = useCallback(
+    (key: SoundKey) => {
+      if (!isSoundEnabled) return;
+      try {
+        let audio = audioMapRef.current[key];
+        if (!audio) {
+          audio = new Audio(SOUND_PATHS[key]);
+          audio.preload = 'auto';
+          audioMapRef.current[key] = audio;
+        }
+        audio.currentTime = 0;
+        audio.play().catch(() => {
+          // ブラウザの自動再生ポリシーでブロックされた場合は無視
+        });
+      } catch {
+        // 音声読み込み失敗時は無視
+      }
+    },
+    [isSoundEnabled]
+  );
+
+  // 効果音 ON / OFF 切り替え
+  const handleToggleSound = () => {
+    setIsSoundEnabled((prev) => {
+      const next = !prev;
+      localStorage.setItem('game_sound_enabled', String(next));
+      if (!next) {
+        Object.values(audioMapRef.current).forEach((audio) => {
+          if (audio) {
+            audio.pause();
+            audio.currentTime = 0;
+          }
+        });
+      }
+      return next;
+    });
+  };
 
   // 1. Firebase Realtime Database の部屋データ監視
   useEffect(() => {
     if (!roomId || !nickname || isEditingName) return;
+
+    prevSyncStateRef.current.initialized = false;
 
     const roomRef = ref(db, `rooms/${roomId}`);
     const unsubscribe = onValue(roomRef, (snapshot) => {
@@ -236,6 +309,72 @@ function App() {
   const memberCount = memberEntries.length;
   const isMyLocked = Boolean(answers[myId]);
   const answerCount = Object.keys(answers).length;
+
+  // 3. ゲーム進行イベント（出題・全員回答完了・一斉オープン・全員一致・不一致）に応じた効果音再生
+  useEffect(() => {
+    if (!roomId || !nickname || isEditingName) return;
+
+    const currentSelecting = Boolean(roomData.isSelectingTopic);
+    const isAllAnsweredNow =
+      roomData.phase === 'answering' &&
+      !currentSelecting &&
+      memberCount > 0 &&
+      answerCount >= memberCount;
+
+    const prev = prevSyncStateRef.current;
+
+    // 初回データ受信時は状態を記録するだけで音は鳴らさない
+    if (!prev.initialized) {
+      prevSyncStateRef.current = {
+        initialized: true,
+        phase: roomData.phase,
+        roundId: roomData.roundId,
+        isSelecting: currentSelecting,
+        allAnswered: isAllAnsweredNow,
+      };
+      return;
+    }
+
+    // ① 出題時（新しいラウンドが確定して回答フェーズに入った瞬間）
+    const isNewRoundStarted =
+      roomData.phase === 'answering' &&
+      !currentSelecting &&
+      (prev.roundId !== roomData.roundId || prev.isSelecting);
+
+    if (isNewRoundStarted) {
+      playSound('question');
+    } else if (isAllAnsweredNow && !prev.allAnswered) {
+      // ② 全員の回答が揃った瞬間（n/n人回答）
+      playSound('allAnswered');
+    } else if (prev.phase !== roomData.phase) {
+      // ③ フェーズ遷移時の効果音
+      if (roomData.phase === 'revealed') {
+        playSound('reveal'); // 一斉オープン時：ジャン！
+      } else if (roomData.phase === 'cleared') {
+        playSound('correct'); // 全員一致時：クイズ正解1
+      } else if (roomData.phase === 'mismatch') {
+        playSound('wrong'); // 不一致時：クイズ不正解1
+      }
+    }
+
+    prevSyncStateRef.current = {
+      initialized: true,
+      phase: roomData.phase,
+      roundId: roomData.roundId,
+      isSelecting: currentSelecting,
+      allAnswered: isAllAnsweredNow,
+    };
+  }, [
+    roomId,
+    nickname,
+    isEditingName,
+    roomData.phase,
+    roomData.roundId,
+    roomData.isSelectingTopic,
+    memberCount,
+    answerCount,
+    playSound,
+  ]);
 
   // ホスト離脱時の「5秒猶予付き自動引き継ぎ」
   useEffect(() => {
@@ -391,7 +530,6 @@ function App() {
     setIsEditingApiKey(false);
   };
 
-  // ★ 共通のAIお題生成ランナー（通常AI・ヴァンガードAIの両方を処理）
   const executeAiTopicGeneration = async (
     mode: 'ai' | 'vanguard-ai',
     keyToUse: string
@@ -493,7 +631,6 @@ function App() {
     setIsEditingTopic(false);
   };
 
-  // ★ APIキー保存時：直前に押したボタン（通常AI or ヴァンガードAI）をそのまま実行する
   const handleSaveApiKey = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = apiKeyInput.trim();
@@ -839,6 +976,26 @@ function App() {
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
+            {/* 効果音 ON / OFF ボタン */}
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              style={{
+                padding: '0.3125rem 0.625rem',
+                fontSize: '0.75rem',
+                fontWeight: 'bold',
+                color: isSoundEnabled ? '#047857' : '#64748b',
+                backgroundColor: isSoundEnabled ? '#ecfdf5' : '#f1f5f9',
+                border: isSoundEnabled
+                  ? '0.0625rem solid #6ee7b7'
+                  : '0.0625rem solid #cbd5e1',
+                borderRadius: '0.5rem',
+                cursor: 'pointer',
+              }}
+            >
+              {isSoundEnabled ? '🔊 効果音ON' : '🔇 効果音OFF'}
+            </button>
+
             <button
               onClick={handleCopyInviteUrl}
               style={{
@@ -1153,7 +1310,6 @@ function App() {
                 </button>
               )}
 
-              {/* ★ APIキー未設定でもいつでも設定・修正できるよう常時表示 */}
               <button
                 onClick={() => {
                   setApiKeyInput(geminiKey);
@@ -1243,15 +1399,22 @@ function App() {
                   {draftTopic.topic}
                 </div>
 
-                <div
-                  style={{
-                    fontSize: '0.6875rem',
-                    color: draftTopic.source === 'vanguard-ai' ? '#fbbf24' : '#a78bfa',
-                    marginBottom: '0.75rem',
-                  }}
-                >
-                  カテゴリ：{draftTopic.trendHint}
-                </div>
+                {draftTopic.trendHint && (
+                  <div style={{ marginBottom: '0.75rem' }}>
+                    <span
+                      style={{
+                        fontSize: '0.6875rem',
+                        backgroundColor: 'rgba(168, 85, 247, 0.25)',
+                        color: '#e9d5ff',
+                        border: '0.0625rem solid rgba(192, 132, 252, 0.4)',
+                        padding: '0.125rem 0.625rem',
+                        borderRadius: '62.4375rem',
+                      }}
+                    >
+                      🔥 {draftTopic.trendHint}
+                    </span>
+                  </div>
+                )}
 
                 <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center', flexWrap: 'wrap' }}>
                   <button
