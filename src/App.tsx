@@ -1356,8 +1356,7 @@ function App() {
               textDecoration: 'underline',
               cursor: 'pointer',
             }}
-          >
-            ホストが不在の場合はこちら（進行役を引き継ぐ）
+          > 
           </button>
         </div>
       )}
