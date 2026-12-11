@@ -1,5 +1,13 @@
 import { useState, useEffect } from 'react';
-import { ref, onValue, set, update, remove, onDisconnect } from 'firebase/database';
+import {
+  ref,
+  onValue,
+  set,
+  update,
+  remove,
+  onDisconnect,
+  runTransaction,
+} from 'firebase/database';
 import { db } from './firebase';
 import { FlipCanvas } from './components/FlipCanvas';
 import { generateTrendTopic } from './utils/aiTopic';
@@ -9,7 +17,6 @@ type AnswerData = {
   image: string;
 };
 
-// 'trio'（隠しボタン[T]：禍々しい虹色演出）を追加
 type GamePhase = 'answering' | 'revealed' | 'cleared' | 'mismatch' | 'trio';
 
 type MemberData = {
@@ -49,13 +56,33 @@ const PRESET_TOPICS = [
   '運動会の花形競技といえば？',
 ];
 
+// ① プレイヤーIDを localStorage に永続化（再入室・誤閉じ復帰対応）
+// ※ 1台のPCで複数人テストしたい時は URL に ?debug=2 などを付けると別IDになります
 const getPlayerId = () => {
-  let id = sessionStorage.getItem('player_id');
+  const params = new URLSearchParams(window.location.search);
+  const debugSuffix = params.get('debug');
+  const storageKey = debugSuffix ? `player_id_debug_${debugSuffix}` : 'player_id_v1';
+
+  let id = localStorage.getItem(storageKey);
   if (!id) {
-    id = 'user_' + Math.random().toString(36).slice(2, 9);
-    sessionStorage.setItem('player_id', id);
+    id = 'user_' + Math.random().toString(36).slice(2, 10);
+    localStorage.setItem(storageKey, id);
   }
   return id;
+};
+
+const getSavedNickname = () => {
+  const params = new URLSearchParams(window.location.search);
+  const debugSuffix = params.get('debug');
+  const storageKey = debugSuffix ? `player_name_debug_${debugSuffix}` : 'player_name_v1';
+  return localStorage.getItem(storageKey) || '';
+};
+
+const saveNicknameToStorage = (name: string) => {
+  const params = new URLSearchParams(window.location.search);
+  const debugSuffix = params.get('debug');
+  const storageKey = debugSuffix ? `player_name_debug_${debugSuffix}` : 'player_name_v1';
+  localStorage.setItem(storageKey, name);
 };
 
 const getInitialRoomId = () => {
@@ -67,9 +94,7 @@ function App() {
   const myId = getPlayerId();
 
   // プレイヤー名
-  const [nickname, setNickname] = useState<string>(
-    () => sessionStorage.getItem('player_name') || ''
-  );
+  const [nickname, setNickname] = useState<string>(getSavedNickname);
   const [nameInput, setNameInput] = useState<string>(nickname);
   const [isEditingName, setIsEditingName] = useState<boolean>(!nickname);
 
@@ -79,6 +104,9 @@ function App() {
 
   // 参加者リストの開閉状態
   const [showMemberList, setShowMemberList] = useState<boolean>(false);
+
+  // ホスト不在検知時の自動引き継ぎ待機状態
+  const [isMigratingHost, setIsMigratingHost] = useState<boolean>(false);
 
   // Firebaseから同期される部屋のデータ
   const [roomData, setRoomData] = useState<RoomData>({
@@ -178,6 +206,52 @@ function App() {
   const isMyLocked = Boolean(answers[myId]);
   const answerCount = Object.keys(answers).length;
 
+  // ② ホスト離脱時の「5秒猶予付き自動引き継ぎ（ホストマイグレーション）」
+  useEffect(() => {
+    if (!roomId || !nickname || isEditingName) return;
+    if (!roomData.hostId || memberEntries.length === 0) return;
+
+    // 現在のホストが在室リストにいる場合は何もしない
+    const isCurrentHostPresent = Boolean(members[roomData.hostId]);
+    if (isCurrentHostPresent) {
+      setIsMigratingHost(false);
+      return;
+    }
+
+    // 自分がホスト自身なら対象外
+    if (roomData.hostId === myId) return;
+
+    // 在室メンバーの中で最も古く入室した人（先頭）を次期ホスト候補とする
+    const [nextHostId, nextHostInfo] = memberEntries[0];
+
+    setIsMigratingHost(true);
+
+    // 誤閉じや一瞬の通信切れを考慮して5秒待ってから引き継ぎ実行
+    const timer = setTimeout(() => {
+      if (nextHostId === myId) {
+        const roomRef = ref(db, `rooms/${roomId}`);
+        runTransaction(roomRef, (currentRoom) => {
+          if (!currentRoom) return currentRoom;
+          // 5秒の間に元のホストが復帰していたらキャンセル
+          if (currentRoom.members && currentRoom.members[currentRoom.hostId]) {
+            return;
+          }
+          return {
+            ...currentRoom,
+            hostId: myId,
+            hostName: nextHostInfo?.name || nickname,
+          };
+        }).finally(() => {
+          setIsMigratingHost(false);
+        });
+      }
+    }, 5000);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [roomId, nickname, isEditingName, roomData.hostId, members, memberEntries, myId]);
+
   const joinRoom = (targetRoom: string) => {
     const cleaned = targetRoom.trim();
     if (!cleaned) return alert('合言葉（ルームID）を入力してください！');
@@ -206,7 +280,7 @@ function App() {
     }
 
     setNickname(trimmedName);
-    sessionStorage.setItem('player_name', trimmedName);
+    saveNicknameToStorage(trimmedName);
     setIsEditingName(false);
     setShowMemberList(false);
 
@@ -223,17 +297,32 @@ function App() {
   };
 
   const handleCopyInviteUrl = () => {
-    navigator.clipboard.writeText(window.location.href);
+    const shareUrl = new URL(window.location.href);
+    shareUrl.searchParams.delete('debug'); // 招待URLにデバッグ用パラメータが含まれないよう除去
+    navigator.clipboard.writeText(shareUrl.toString());
     alert(`招待URLをコピーしました！\n友達に送ると同じ部屋（${roomId}）に参加者として入れます。`);
   };
 
+  // ③ ホストからの任意委譲（参加者リストから他のメンバーへバトンタッチ）
+  const handleTransferHost = (targetUid: string, targetName: string) => {
+    if (!roomId || !isHost || targetUid === myId) return;
+    if (window.confirm(`「${targetName}」さんにホスト（進行役）を渡しますか？`)) {
+      setDraftTopic(null);
+      setIsEditingTopic(false);
+      update(ref(db, `rooms/${roomId}`), {
+        hostId: targetUid,
+        hostName: targetName,
+      });
+    }
+  };
+
+  // ④ 緊急用の手動引き継ぎ（ホストがブラウザを開いたまま離席した時など）
   const handleTakeOverHost = () => {
     if (!roomId) return;
     if (window.confirm('この部屋のホスト（進行役）を引き継ぎますか？')) {
       update(ref(db, `rooms/${roomId}`), {
         hostId: myId,
         hostName: nickname,
-        isSelectingTopic: false,
       });
     }
   };
@@ -374,7 +463,6 @@ function App() {
     update(ref(db, `rooms/${roomId}`), { phase: 'revealed' });
   };
 
-  // 正解判定（赤）
   const handleJudgeMatch = () => {
     if (!isHost) return;
     update(ref(db, `rooms/${roomId}`), {
@@ -384,7 +472,6 @@ function App() {
     setDraftTopic(null);
   };
 
-  // 不正解判定（青）
   const handleJudgeMismatch = () => {
     if (!isHost) return;
     update(ref(db, `rooms/${roomId}`), {
@@ -394,7 +481,6 @@ function App() {
     setDraftTopic(null);
   };
 
-  // ★ 隠しボタン [T] 判定（禍々しい虹色）
   const handleJudgeTrio = () => {
     if (!isHost) return;
     update(ref(db, `rooms/${roomId}`), {
@@ -594,6 +680,25 @@ function App() {
         }
       `}</style>
 
+      {/* ホスト離脱時の自動引き継ぎ中バナー */}
+      {isMigratingHost && !isHost && (
+        <div
+          style={{
+            backgroundColor: '#fef3c7',
+            border: '1px solid #f59e0b',
+            color: '#92400e',
+            padding: '8px 14px',
+            borderRadius: '10px',
+            fontSize: '12px',
+            fontWeight: 'bold',
+            textAlign: 'center',
+            marginBottom: '12px',
+          }}
+        >
+          ⏳ ホストの接続が切れました。5秒以内に戻らない場合、自動で次のホストへ引き継がれます...
+        </div>
+      )}
+
       {/* トップバー */}
       <header
         style={{
@@ -724,6 +829,7 @@ function App() {
           </div>
         </div>
 
+        {/* リアルタイム参加者リスト（ホストは他のメンバーへ任意委譲が可能） */}
         {showMemberList && (
           <div
             style={{
@@ -734,6 +840,7 @@ function App() {
           >
             <div style={{ fontSize: '11px', color: '#64748b', marginBottom: '6px', fontWeight: 'bold' }}>
               現在入室中のメンバー（{memberCount}人）
+              {isHost && memberCount > 1 && ' ※「👑 渡す」で進行役を交代できます'}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
               {memberEntries.map(([uid, info]) => {
@@ -747,7 +854,7 @@ function App() {
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '4px',
+                      gap: '5px',
                       padding: '4px 10px',
                       borderRadius: '8px',
                       fontSize: '12px',
@@ -766,6 +873,27 @@ function App() {
                       <span title="回答ロック済み" style={{ fontSize: '11px' }}>
                         🔒
                       </span>
+                    )}
+
+                    {/* ③ ホスト専用の任意委譲ボタン */}
+                    {isHost && !isMe && (
+                      <button
+                        type="button"
+                        onClick={() => handleTransferHost(uid, info.name)}
+                        style={{
+                          marginLeft: '4px',
+                          padding: '2px 6px',
+                          fontSize: '10px',
+                          fontWeight: 'bold',
+                          backgroundColor: '#fffbeb',
+                          color: '#b45309',
+                          border: '1px solid #f59e0b',
+                          borderRadius: '5px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        👑 渡す
+                      </button>
                     )}
                   </span>
                 );
@@ -1251,7 +1379,7 @@ function App() {
         </section>
       )}
 
-      {/* ★ 隠しボタン[T]結果バナー（phase === 'trio'：禍々しい虹色演出） */}
+      {/* 隠しボタン[T]結果バナー（phase === 'trio'：禍々しい虹色演出） */}
       {roomData.phase === 'trio' && (
         <section
           className="ominous-rainbow-bg"
@@ -1293,7 +1421,7 @@ function App() {
         </section>
       )}
 
-      {/* みんなのフリップ一覧（正解＝赤 / 不正解＝青 / 隠し[T]＝禍々しい虹色） */}
+      {/* みんなのフリップ一覧 */}
       <section
         className={roomData.phase === 'trio' ? 'ominous-rainbow-bg' : undefined}
         style={{
@@ -1400,7 +1528,6 @@ function App() {
                   >
                     ⭕ 全員一致！（赤）
                   </button>
-                  {/* ★ 隠しボタン [T]（目立たないカモフラージュスタイル） */}
                   <button
                     type="button"
                     onClick={handleJudgeTrio}
@@ -1567,7 +1694,7 @@ function App() {
         )}
       </section>
 
-      {/* 参加者向け：万が一ホストが落ちた時の引き継ぎリンク */}
+      {/* ④ 緊急用：ホストが画面を開いたまま離席した時の手動引き継ぎリンク */}
       {!isHost && (
         <div style={{ textAlign: 'right', marginTop: '12px' }}>
           <button
