@@ -1577,10 +1577,10 @@ function App() {
               border: 'none',
               color: '#94a3b8',
               fontSize: '11px',
-              textDecoration: 'underline',
-              cursor: 'pointer',
+              textDecoration: 'none',
+              cursor: 'default',
             }}
-          > 
+          >'
           </button>
         </div>
       )}
