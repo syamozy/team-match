@@ -1116,24 +1116,6 @@ function App() {
               </button>
 
               <button
-                onClick={handleRollAiTopic}
-                disabled={isGeneratingTopic}
-                style={{
-                  padding: '0.5rem 0.875rem',
-                  fontSize: '0.75rem',
-                  fontWeight: 'bold',
-                  background: 'linear-gradient(135deg, #7c3aed 0%, #2563eb 100%)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '0.5rem',
-                  cursor: isGeneratingTopic ? 'wait' : 'pointer',
-                  boxShadow: '0 0.125rem 0.5rem rgba(124, 58, 237, 0.4)',
-                }}
-              >
-                {isGeneratingTopic ? '⏳ 候補を生成中...' : '✨ AIお題候補を引く'}
-              </button>
-
-              <button
                 onClick={handleRollVanguardAiTopic}
                 disabled={isGeneratingTopic}
                 style={{
