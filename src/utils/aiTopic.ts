@@ -1,8 +1,7 @@
 const VANGUARD_HISTORY_KEY = 'vg_topic_history_v1';
 const MAX_HISTORY_COUNT = 25;
 const MIN_REQUEST_INTERVAL_MS = 3000; // 連続リクエストの最小間隔（3秒）
-const GEMINI_MODEL = 'gemini-3.5-flash'; // 3.5-flash 固定
-
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 let lastRequestTimestamp = 0;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
